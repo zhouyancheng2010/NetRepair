@@ -1,10 +1,12 @@
 ﻿# 安全卫士 - 一键构建部署
-# 用法: .\build.ps1  [-Version 1.6.0] [-SkipPackage]
+# 用法: .\build.ps1  [-Version 1.6.0] [-SkipPackage] [-SkipInstaller]
 #   不传 -Version 时使用 app/package.json 里的版本号
+#   默认同时产出「便携版」（dist\）与「安装版」（dist-installer\），两者版本号强制一致
 
 param(
     [string]$Version,
-    [switch]$SkipPackage
+    [switch]$SkipPackage,
+    [switch]$SkipInstaller
 )
 
 $ErrorActionPreference = 'Stop'
@@ -272,12 +274,63 @@ function Register-SafeCenterMenu {
 Register-SafeCenterMenu -Scope 'Directory\Background'
 Register-SafeCenterMenu -Scope 'Drive'
 Register-SafeCenterMenu -Scope 'Directory'
-# ---------- 5. 汇总 ----------
-Step 5 '部署完成'
+
+# ---------- 5. 打包安装版（NSIS） ----------
+# 和便携版共用同一个 $Version，且打包前清掉其它版本的安装包，避免"安装版还是旧版本"
+if (-not $SkipInstaller) {
+    Step 5 '打包安装版（NSIS）'
+    $instDir = Join-Path $root 'dist-installer'
+    if (-not (Test-Path $instDir)) { New-Item -ItemType Directory -Path $instDir -Force | Out-Null }
+
+    # 清掉非当前版本的安装包与残留解包目录
+    Get-ChildItem $instDir -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '^安全卫士-(\d+\.\d+\.\d+)-安装包\.exe(\.blockmap)?$' -and $Matches[1] -ne $Version } |
+        ForEach-Object {
+            try { Remove-Item $_.FullName -Force -ErrorAction Stop; Write-Host "  清理旧安装包: $($_.Name)" }
+            catch { Write-Host "  旧安装包被占用，跳过: $($_.Name)" -ForegroundColor DarkYellow }
+        }
+    $unpacked = Join-Path $instDir 'win-unpacked'
+    if (Test-Path $unpacked) {
+        try { Remove-Item $unpacked -Recurse -Force -ErrorAction Stop }
+        catch { Write-Host '  win-unpacked 被占用，跳过清理' -ForegroundColor DarkYellow }
+    }
+
+    $env:ELECTRON_MIRROR = 'https://npmmirror.com/mirrors/electron/'
+    $env:ELECTRON_BUILDER_BINARIES_MIRROR = 'https://npmmirror.com/mirrors/electron-builder-binaries/'
+    $env:CSC_IDENTITY_AUTO_DISCOVERY = 'false'
+    Remove-Item Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+    Remove-Item Env:\NETREPAIR_VIEW -ErrorAction SilentlyContinue
+
+    Push-Location $appDir
+    & npx electron-builder --win nsis --x64 | Out-Null
+    $insExit = $LASTEXITCODE
+    Pop-Location
+    if ($insExit -ne 0) { throw "安装版打包失败（exit $insExit）" }
+
+    $installer = Join-Path $instDir ("安全卫士-" + $Version + "-安装包.exe")
+    if (-not (Test-Path $installer)) { throw "安装版未生成：$installer" }
+    $sizeMBIns = [math]::Round((Get-Item $installer).Length / 1MB, 1)
+    Write-Host "  安装包: $installer ($sizeMBIns MB)"
+
+    # 版本一致性校验：便携版 exe 与安装包必须是同一版本
+    $portableVer = (Get-Item (Join-Path $target '安全卫士.exe')).VersionInfo.FileVersion
+    $installerVer = (Get-Item $installer).VersionInfo.ProductVersion
+    Write-Host "  便携版版本: $portableVer    安装版版本: $installerVer"
+    if ($portableVer -ne $Version -or $installerVer -notlike "$Version*") {
+        throw "版本号不一致：目标 $Version / 便携版 $portableVer / 安装版 $installerVer"
+    }
+    Write-Host '  版本一致性校验通过（便携版 = 安装版 = 目标版本）'
+} else {
+    Write-Host "`n[5] 跳过安装版打包（-SkipInstaller）" -ForegroundColor Yellow
+}
+
+# ---------- 6. 汇总 ----------
+Step 6 '部署完成'
 $sizeMB = [math]::Round(((Get-ChildItem (Split-Path $exe) -Recurse -Force -File |
             Measure-Object Length -Sum).Sum) / 1MB, 0)
 Write-Host "  程序: $exe"
 Write-Host "  版本: $($build.version)  构建: $($build.built)  ($($build.buildId))"
-Write-Host "  体积: $sizeMB MB"
+Write-Host "  体积: $sizeMB MB（便携版）"
+if (-not $SkipInstaller) { Write-Host "  安装包: $(Join-Path $root ('dist-installer\安全卫士-' + $Version + '-安装包.exe'))" }
 Write-Host "  桌面快捷方式: $(Test-Path 'I:\桌面\安全卫士.lnk')" -NoNewline
 Write-Host ''

@@ -1757,15 +1757,13 @@ function applySavedSysCols() {
       el.style.removeProperty('--sys-cols-' + key);
       return;
     }
-    let widths = arr.map(w => Math.max(36, Math.round(w)));
-    // 窗口变窄时按比例压缩，避免把"操作"列挤出可视区
-    const available = el.clientWidth ? el.clientWidth - 28 - 10 * (def.count - 1) : 0;
-    const sum = widths.reduce((a, b) => a + b, 0);
-    if (available > 0 && sum > available) {
-      const k = available / sum;
-      widths = widths.map(w => Math.max(36, Math.floor(w * k)));
-    }
-    el.style.setProperty('--sys-cols-' + key, widths.map(w => w + 'px').join(' '));
+    // 存的是"比例"：除最后一列（操作）保持固定像素外，其余按 fr 分配。
+    // 这样用户拖过列宽后，窗口再放大/缩小仍然铺满，而不是留下一条空白。
+    const parts = arr.map((w, i) => {
+      if (i === def.count - 1) return Math.max(72, Math.round(w)) + 'px';
+      return 'minmax(40px, ' + Math.max(1, Math.round(w)) + 'fr)';
+    });
+    el.style.setProperty('--sys-cols-' + key, parts.join(' '));
   });
 }
 
@@ -1835,6 +1833,7 @@ function beginColDrag(ev, key, def, table, head, index, grip) {
     grip.classList.remove('dragging');
     document.body.classList.remove('col-resizing');
     saveSysCols(key, Array.from(head.children).map(c => Math.round(c.getBoundingClientRect().width)));
+    applySavedSysCols();   // 把像素宽度换算成比例，窗口变化时继续自适应
   };
   document.addEventListener('mousemove', onMove);
   document.addEventListener('mouseup', onUp);
