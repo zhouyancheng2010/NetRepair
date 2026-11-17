@@ -680,6 +680,7 @@ function bindEvents() {
   $('sysFilter').addEventListener('change', () => { sysState.filter = $('sysFilter').value; renderSys(); });
   $('btnSysRefresh').addEventListener('click', () => loadSys(true));
   document.querySelectorAll('.sys-thead span.sortable').forEach(sp => sp.addEventListener('click', () => sortSys(sp.dataset.sort)));
+  initColResize();
   $('btnHarden').addEventListener('click', runHarden);
   $('btnBsodQuick').addEventListener('click', () => runBsodFix('quick'));
   $('btnBsodSfc').addEventListener('click', () => runBsodFix('sfc'));
@@ -770,6 +771,7 @@ async function boot() {
   bindEvents();
   initWindowDrag();
   await loadSettings();
+  applySavedSysCols();
 
   const hash = (location.hash || '').replace('#', '');
   const startView = ['network', 'nm', 'clean', 'big', 'bsod', 'audit', 'sys', 'settings'].includes(hash) ? hash : 'network';
@@ -795,7 +797,7 @@ document.addEventListener('DOMContentLoaded', boot);
 function initWindowDrag() {
   const NO_DRAG = [
     'button', 'input', 'select', 'textarea', 'option', 'a', 'label',
-    '.switch', '.check-all', '.chip', '.sys-tab', '.sys-thead span.sortable'
+    '.switch', '.check-all', '.chip', '.sys-tab', '.sys-thead span.sortable', '.col-resizer'
   ].join(',');
   let dragging = false;
 
@@ -1393,12 +1395,14 @@ function switchSysTab(tab) {
   f.value = 'all';
   $('sysSearch').placeholder = tab === 'proc' ? '搜索名称 / PID / 路径' : '搜索显示名 / 服务名';
   document.querySelectorAll('.sys-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  applySavedSysCols();
   renderSys();
   if (tab === 'proc' ? !sysState.procLoaded : !sysState.svcLoaded) loadSys(false);
 }
 
 async function loadSys(force) {
-  if (sysState.loading) return;
+  if (sysState.loading) { sysState.pendingTab = sysState.tab; return; }
+  const loadingTab = sysState.tab;
   sysState.loading = true;
   $('sysBusy').hidden = false;
   $('btnSysRefresh').disabled = true;
@@ -1422,6 +1426,9 @@ async function loadSys(force) {
       sysState.svcs = r.items || [];
       sysState.svcLoaded = true;
     }
+    // 两个 Tab 的数量都同步（快速切页时另一个 Tab 的计数不应停在 0）
+    $('procCount').textContent = sysState.procLoaded ? sysState.procs.length : '—';
+    $('svcCount').textContent = sysState.svcLoaded ? sysState.svcs.length : '—';
     renderSys();
   } catch (e) {
     toast('读取失败：' + e.message, 'err');
@@ -1429,6 +1436,8 @@ async function loadSys(force) {
     sysState.loading = false;
     $('sysBusy').hidden = true;
     $('btnSysRefresh').disabled = false;
+    // 加载过程中用户切了 Tab：补加载一次，否则新 Tab 会一直停在"加载中…"
+    if (sysState.tab !== loadingTab) loadSys(true);
   }
 }
 
@@ -1729,4 +1738,120 @@ async function runSvcCtl(spec, label) {
     toast(label + '失败：' + e.message, 'err');
     return false;
   }
+}
+
+/* ---------------- 系统表：列宽自适应 + 可拖拽调整 ---------------- */
+const SYS_COLS = {
+  proc: { table: 'procTable', head: '.sys-thead.proc', count: 7 },
+  svc: { table: 'svcTable', head: '.sys-thead.svc', count: 6 }
+};
+
+function applySavedSysCols() {
+  const saved = (state.settings && state.settings.sysCols) || {};
+  Object.keys(SYS_COLS).forEach((key) => {
+    const def = SYS_COLS[key];
+    const el = $(def.table);
+    if (!el) return;
+    const arr = saved[key];
+    if (!Array.isArray(arr) || arr.length !== def.count) {
+      el.style.removeProperty('--sys-cols-' + key);
+      return;
+    }
+    let widths = arr.map(w => Math.max(36, Math.round(w)));
+    // 窗口变窄时按比例压缩，避免把"操作"列挤出可视区
+    const available = el.clientWidth ? el.clientWidth - 28 - 10 * (def.count - 1) : 0;
+    const sum = widths.reduce((a, b) => a + b, 0);
+    if (available > 0 && sum > available) {
+      const k = available / sum;
+      widths = widths.map(w => Math.max(36, Math.floor(w * k)));
+    }
+    el.style.setProperty('--sys-cols-' + key, widths.map(w => w + 'px').join(' '));
+  });
+}
+
+function initColResize() {
+  Object.keys(SYS_COLS).forEach((key) => {
+    const def = SYS_COLS[key];
+    const table = $(def.table);
+    if (!table || table.dataset.colsReady) return;
+    const head = table.querySelector(def.head);
+    if (!head) return;
+    table.dataset.colsReady = '1';
+    Array.from(head.children).forEach((cell, index) => {
+      if (index === def.count - 1) return;          // 最后一列（操作）不参与拉伸
+      const grip = document.createElement('span');
+      grip.className = 'col-resizer';
+      grip.title = '拖动调整列宽 · 双击恢复自适应';
+      cell.appendChild(grip);
+      grip.addEventListener('mousedown', (e) => beginColDrag(e, key, def, table, head, index, grip));
+      grip.addEventListener('click', (e) => e.stopPropagation());
+      grip.addEventListener('dblclick', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        resetSysCols(key, table);
+      });
+    });
+  });
+}
+
+function beginColDrag(ev, key, def, table, head, index, grip) {
+  ev.preventDefault();
+  ev.stopPropagation();
+  const cells = Array.from(head.children);
+  const widths = cells.map(c => Math.round(c.getBoundingClientRect().width));
+  const startX = ev.clientX;
+  const startW = widths[index];
+  grip.classList.add('dragging');
+  document.body.classList.add('col-resizing');
+
+  const apply = (list) => {
+    table.style.setProperty('--sys-cols-' + key, list.map(w => Math.max(36, Math.round(w)) + 'px').join(' '));
+  };
+
+  // 拖动时分两种：中间列从右侧相邻列借宽度（总宽不变）；最后一列只能在剩余空间里长
+  const n = widths.length;
+  const onMove = (e) => {
+    let d = e.clientX - startX;
+    if (index < n - 2) {
+      const maxGrow = widths[index + 1] - 40;
+      d = Math.max(-(widths[index] - 40), Math.min(maxGrow, d));
+      const next = widths.slice();
+      next[index] = widths[index] + d;
+      next[index + 1] = widths[index + 1] - d;
+      apply(next);
+    } else {
+      const available = (table.clientWidth || 1) - 28 - 10 * (n - 1);
+      const others = widths.slice(0, index).reduce((a, b) => a + b, 0) + widths[n - 1];
+      const maxW = Math.max(40, available - others);
+      d = Math.max(-(widths[index] - 40), Math.min(maxW - widths[index], d));
+      const next = widths.slice();
+      next[index] = widths[index] + d;
+      apply(next);
+    }
+  };
+  const onUp = () => {
+    document.removeEventListener('mousemove', onMove);
+    document.removeEventListener('mouseup', onUp);
+    grip.classList.remove('dragging');
+    document.body.classList.remove('col-resizing');
+    saveSysCols(key, Array.from(head.children).map(c => Math.round(c.getBoundingClientRect().width)));
+  };
+  document.addEventListener('mousemove', onMove);
+  document.addEventListener('mouseup', onUp);
+}
+
+function saveSysCols(key, widths) {
+  const cur = Object.assign({}, (state.settings && state.settings.sysCols) || {});
+  cur[key] = widths;
+  state.settings.sysCols = cur;
+  try { window.api.setSettings({ sysCols: cur }); } catch (e) {}
+}
+
+function resetSysCols(key, table) {
+  table.style.removeProperty('--sys-cols-' + key);
+  const cur = Object.assign({}, (state.settings && state.settings.sysCols) || {});
+  delete cur[key];
+  state.settings.sysCols = cur;
+  try { window.api.setSettings({ sysCols: cur }); } catch (e) {}
+  toast('已恢复自适应列宽', 'ok');
 }

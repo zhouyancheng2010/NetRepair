@@ -726,14 +726,28 @@ body.busy .ring-fg { opacity: .35; }
 .sys-table[hidden] { display: none; }
 
 .sys-thead, .sys-row { display: grid; align-items: center; gap: 10px; padding: 0 14px; }
-.sys-thead.proc, .sys-row.proc { grid-template-columns: 154px 60px 138px 72px 54px 1fr 62px; }
-.sys-thead.svc,  .sys-row.svc  { grid-template-columns: 198px 116px 68px 102px 46px 92px; }
+/* 列宽用 CSS 变量 + fr 自适应：窗口拉大时按比例铺满；拖动表头分隔条写入像素宽度后按用户设定 */
+.sys-thead.proc, .sys-row.proc {
+  grid-template-columns: var(--sys-cols-proc,
+    minmax(120px, 1.5fr) minmax(52px, .7fr) minmax(88px, 1.2fr) minmax(62px, .8fr) minmax(46px, .55fr) minmax(140px, 3.4fr) 62px);
+}
+.sys-thead.svc,  .sys-row.svc  {
+  grid-template-columns: var(--sys-cols-svc,
+    minmax(168px, 2fr) minmax(104px, 1.15fr) minmax(66px, .72fr) minmax(92px, 1fr) minmax(42px, .5fr) 92px);
+}
 
 .sys-thead {
   height: 34px; flex-shrink: 0; font-size: 11px; color: var(--text-faint);
   letter-spacing: .6px; border-bottom: 1px solid #eef3f9; background: #fbfdff;
 }
+.sys-thead > span { position: relative; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sys-thead span.sortable { cursor: pointer; }
+/* 列宽拖拽手柄 */
+.col-resizer { position: absolute; top: 0; right: -7px; width: 14px; height: 100%; cursor: col-resize; z-index: 3; }
+.col-resizer::after { content: ''; position: absolute; left: 6px; top: 18%; bottom: 18%; width: 1px; background: #dfe8f2; }
+.col-resizer:hover::after, .col-resizer.dragging::after { background: #2f8ff7; width: 2px; }
+body.col-resizing { cursor: col-resize; }
+body.col-resizing * { cursor: col-resize !important; }
 .sys-thead span.sortable:hover { color: #1a72d0; }
 .sys-thead span.sorted { color: #1a72d0; font-weight: 600; }
 .sys-thead .act-col { text-align: right; }
