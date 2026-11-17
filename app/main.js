@@ -1,0 +1,848 @@
+const { app, BrowserWindow, ipcMain, shell, Tray, Menu, nativeImage, screen, dialog, Notification } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const { spawn, spawnSync } = require('child_process');
+
+const EXE_NAME = 'NetRepair.exe';
+
+function resolveExe() {
+  // 开发布局：<root>/app/main.js + <root>/core/NetRepair.exe
+  const devPath = path.join(__dirname, '..', 'core', EXE_NAME);
+  if (fs.existsSync(devPath)) return devPath;
+  // 打包后：resources/core/NetRepair.exe
+  const packedPath = path.join(process.resourcesPath, 'core', EXE_NAME);
+  if (fs.existsSync(packedPath)) return packedPath;
+  return devPath;
+}
+
+const EXE = resolveExe();
+
+/* ---------------- 运行日志 ---------------- */
+function logDir() {
+  return path.join(app.getPath('userData'), 'logs');
+}
+
+function logLine(level, msg) {
+  try {
+    const dir = logDir();
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'app.log');
+    try {
+      if (fs.statSync(file).size > 1024 * 1024) {
+        fs.renameSync(file, path.join(dir, 'app.old.log'));
+      }
+    } catch (e) {}
+    fs.appendFileSync(file, `[${new Date().toISOString()}] [${level}] ${msg}\r\n`, 'utf8');
+  } catch (e) {}
+}
+
+function auditClean(ids, result) {
+  try {
+    const dir = logDir();
+    fs.mkdirSync(dir, { recursive: true });
+    let detail = '';
+    if (result && result.actions) {
+      detail = result.actions.map(a => `${a.name}(${a.bytes}B)`).join(', ');
+    }
+    const line = `[${new Date().toISOString()}] 清理 ${Array.isArray(ids) ? ids.join(',') : ids}`
+      + ` 释放 ${(result && result.freedBytes) || 0} 字节 | ${detail}\r\n`;
+    fs.appendFileSync(path.join(dir, 'clean-audit.log'), line, 'utf8');
+  } catch (e) {}
+}
+
+process.on('uncaughtException', (err) => {
+  logLine('FATAL', `${err && err.message}\n${err && err.stack}`);
+});
+process.on('unhandledRejection', (err) => {
+  logLine('ERROR', `unhandledRejection: ${err}`);
+});
+
+function parseViewArg(argv) {
+  const hit = (argv || []).find(a => typeof a == 'string' && a.indexOf('--view=') === 0);
+  return hit ? hit.slice(7) : '';
+}
+
+let win = null;
+let tray = null;
+let isQuitting = false;
+let trayTipShown = false;
+
+function createWindow() {
+  // 恢复上次尺寸，但必须夹在当前屏幕可用区域内（换显示器/分辨率变化后不至于超屏）
+  const area = screen.getPrimaryDisplay().workArea;
+  const saved = readSettings().windowBounds || {};
+  const maxW = Math.max(900, area.width - 40);
+  const maxH = Math.max(600, area.height - 40);
+  const width = Math.min(Math.max(900, Number.isInteger(saved.width) ? saved.width : 960), maxW);
+  const height = Math.min(Math.max(600, Number.isInteger(saved.height) ? saved.height : 640), maxH);
+
+  let x = Number.isInteger(saved.x) ? saved.x : Math.round(area.x + (area.width - width) / 2);
+  let y = Number.isInteger(saved.y) ? saved.y : Math.round(area.y + (area.height - height) / 2);
+  // 位置也要夹住，避免窗口跑到屏幕外
+  x = Math.min(Math.max(x, area.x), area.x + area.width - width);
+  y = Math.min(Math.max(y, area.y), area.y + area.height - height);
+
+  win = new BrowserWindow({
+    width,
+    height,
+    x,
+    y,
+    minWidth: 900,
+    minHeight: 600,
+    backgroundColor: '#f7fafd',
+    title: '安全卫士',
+    icon: path.join(__dirname, 'icon.ico'),
+    show: false,
+    autoHideMenuBar: true,
+    titleBarStyle: 'hidden',
+    titleBarOverlay: {
+      color: '#f7fafd',
+      symbolColor: '#4a5a6e',
+      height: 38
+    },
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  });
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'), {
+    hash: parseViewArg(process.argv) || process.env.NETREPAIR_VIEW || ''
+  });
+
+  // 开机自启时静默启动（--hidden），不弹窗
+  const startHidden = process.argv.includes('--hidden');
+  win.once('ready-to-show', () => {
+    if (!startHidden) win.show();
+  });
+
+  let saveTimer = null;
+  const persistBounds = () => {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      try { if (win && !win.isDestroyed()) writeSettings({ windowBounds: win.getBounds() }); } catch (e) {}
+    }, 500);
+  };
+  win.on('resize', persistBounds);
+  win.on('move', persistBounds);
+
+  // 关闭窗口 → 最小化到托盘，而不是退出
+  win.on('close', (e) => {
+    if (isQuitting) return;
+    if (readSettings().closeToTray === false) {
+      isQuitting = true;
+      app.quit();
+      return;
+    }
+    e.preventDefault();
+    win.hide();
+    if (tray && !trayTipShown) {
+      trayTipShown = true;
+      try {
+        tray.displayBalloon({
+          title: '安全卫士仍在运行',
+          content: '已最小化到托盘，双击图标可重新打开；右键可选择退出。'
+        });
+      } catch (err) {}
+    }
+  });
+}
+
+function readJsonFile(p) {
+  try {
+    const raw = fs.readFileSync(p, 'utf8');
+    return JSON.parse(raw);
+  } catch (e) {
+    return null;
+  }
+}
+
+// 非阻塞执行：等子进程结束再返回（替代 spawnSync，避免冻结主进程）
+function runCapture(cmd, args, timeoutMs) {
+  return new Promise((resolve) => {
+    let child;
+    try { child = spawn(cmd, args, { windowsHide: true }); }
+    catch (e) { return resolve({ status: -1, stdout: '', stderr: e.message, timedOut: false }); }
+    let out = '', err = '', timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try { child.kill(); } catch (e) {}
+    }, timeoutMs || 180000);
+    child.stdout.on('data', (d) => { out += d.toString('utf8'); });
+    child.stderr.on('data', (d) => { err += d.toString('utf8'); });
+    child.on('error', (e) => { clearTimeout(timer); resolve({ status: -1, stdout: out, stderr: err + e.message, timedOut }); });
+    child.on('close', (code) => { clearTimeout(timer); resolve({ status: code, stdout: out, stderr: err, timedOut }); });
+  });
+}
+
+// 直接调用（当前进程已有管理员权限时）
+async function callDirect(args) {
+  const out = path.join(os.tmpdir(), `netrepair-direct-${Date.now()}.json`);
+  const r = await runCapture(EXE, [...args, '--out', out], 180000);
+  const j = readJsonFile(out);
+  try { fs.unlinkSync(out); } catch (e) {}
+  if (j) return j;
+  if (r.timedOut) return { error: 'BACKEND_TIMEOUT', detail: '后端执行超时' };
+  return {
+    error: 'BACKEND_FAILED',
+    detail: (r.stderr || r.stdout || '').toString().slice(0, 500)
+  };
+}
+
+// 流式调用：边扫描边回报进度（仅用于不需要提权的扫描）
+function callStreaming(args, onProgress) {
+  return new Promise((resolve) => {
+    const out = path.join(os.tmpdir(), `netrepair-stream-${Date.now()}.json`);
+    let child;
+    try {
+      child = spawn(EXE, [...args, '--progress', '--out', out], { windowsHide: true });
+    } catch (e) {
+      return resolve({ error: 'BACKEND_FAILED', detail: e.message });
+    }
+    let buf = '';
+    child.stdout.on('data', (d) => {
+      buf += d.toString('utf8');
+      const lines = buf.split(/\r?\n/);
+      buf = lines.pop() || '';
+      for (const line of lines) {
+        const m = /^PROGRESS\|(\d+)\|(\d+)\|(.*)$/.exec(line.trim());
+        if (m && onProgress) {
+          onProgress({ done: Number(m[1]), total: Number(m[2]), label: m[3] });
+        }
+      }
+    });
+    child.on('error', (e) => resolve({ error: 'BACKEND_FAILED', detail: e.message }));
+    child.on('close', () => {
+      const j = readJsonFile(out);
+      try { fs.unlinkSync(out); } catch (e) {}
+      resolve(j || { error: 'SCAN_FAILED' });
+    });
+  });
+}
+
+// 通过 UAC 提权调用
+async function callElevated(args) {
+  const out = path.join(os.tmpdir(), `netrepair-elev-${Date.now()}.json`);
+  const allArgs = [...args, '--out', out];
+  const quoted = allArgs
+    .map(a => `'"${String(a).replace(/"/g, '""')}"'`)
+    .join(',');
+  const ps = [
+    `$ErrorActionPreference='Stop'`,
+    `try {`,
+    `  $p = Start-Process -FilePath '${EXE}' -ArgumentList ${quoted} -Verb RunAs -PassThru -Wait -WindowStyle Hidden`,
+    `  exit $p.ExitCode`,
+    `} catch { exit 1223 }`
+  ].join('; ');
+
+  const r = await runCapture('powershell.exe', ['-NoProfile', '-Command', ps], 1800000);
+
+  if (r.status === 1223) {
+    return { error: 'UAC_CANCELLED' };
+  }
+
+  const j = readJsonFile(out);
+  try { fs.unlinkSync(out); } catch (e) {}
+  if (j) return j;
+  return { error: 'ELEVATED_FAILED', detail: (r.stderr || '').toString().slice(0, 500) };
+}
+
+ipcMain.handle('scan', async () => {
+  return callDirect(['--scan']);
+});
+
+/* ---------------- 经典右键菜单 ---------------- */
+const CLASSIC_MENU_CLSID = 'HKCU\\Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}';
+
+function isClassicMenu() {
+  const r = spawnSync('reg', ['query', CLASSIC_MENU_CLSID + '\\InprocServer32'], { windowsHide: true, encoding: 'utf8' });
+  return r.status === 0;
+}
+
+ipcMain.handle('getClassicMenu', async () => isClassicMenu());
+
+ipcMain.handle('setClassicMenu', async (event, enable) => {
+  const key = CLASSIC_MENU_CLSID + '\\InprocServer32';
+  if (enable) {
+    // 默认值必须是空字符串；reg.exe 传空参会在某些情况下挂起，改用 PowerShell
+    const ps = "New-Item -Path '" + key + "' -Force | Out-Null; "
+      + "Set-ItemProperty -Path '" + key + "' -Name '(default)' -Value ''";
+    spawnSync('powershell.exe', ['-NoProfile', '-Command', ps], { windowsHide: true, timeout: 15000 });
+  } else {
+    spawnSync('reg', ['delete', CLASSIC_MENU_CLSID, '/f'], { windowsHide: true });
+  }
+  logLine('INFO', 'classicMenu -> ' + !!enable);
+  return isClassicMenu();
+});
+
+ipcMain.handle('restartExplorer', async () => {
+  try {
+    spawnSync('taskkill', ['/f', '/im', 'explorer.exe'], { windowsHide: true });
+    const child = spawn('explorer.exe', [], { detached: true, stdio: 'ignore' });
+    child.unref();
+    logLine('INFO', 'explorer restarted');
+    return true;
+  } catch (e) {
+    logLine('ERROR', 'restartExplorer: ' + e.message);
+    return false;
+  }
+});
+
+ipcMain.handle('portScan', async (event, opts) => {
+  const target = String((opts && opts.target) || '').trim();
+  if (!target) return { error: 'NO_TARGET' };
+  const full = !!(opts && opts.full);
+  return callStreaming(['--portscan', target, full ? 'full' : 'common'], (p) => {
+    try { event.sender.send('scan-progress', p); } catch (e) {}
+  });
+});
+ipcMain.handle('conns', async () => callDirect(['--conns']));
+
+ipcMain.handle('bsodScan', async () => callDirect(['--bsodscan']));
+ipcMain.handle('bsodFix', async (event, action) => {
+  const act = String(action || '');
+  const allowed = ['enable-dump','clear-dumps','quick','faststartup','sfc','chkdsk'];
+  if (!allowed.includes(act)) return { ok: false, error: 'BAD_ACTION' };
+  const res = await callElevated(['--bsodfix', act]);
+  logLine('INFO', 'bsodfix ' + act + ' -> ' + JSON.stringify(res && res.ok));
+  return res;
+});
+
+ipcMain.handle('ldStatus', async () => callDirect(['--ldstatus']));
+ipcMain.handle('ldCtl', async (event, action) => {
+  const act = String(action || 'status');
+  if (act !== 'start' && act !== 'stop') return { ok: false, error: 'BAD_ACTION' };
+  const res = await callElevated(['--ldctl', act]);
+  logLine('INFO', 'ldctl ' + act + ' -> ' + JSON.stringify(res && res.ok));
+  return res;
+});
+
+ipcMain.handle('netInfo', async () => callDirect(['--netinfo']));
+ipcMain.handle('publicIp', async () => callDirect(['--publicip']));
+/* ---------------- 开机自启（固定键名，跨版本自愈） ---------------- */
+const AUTOSTART_RUN = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+const AUTOSTART_NAME = '安全卫士';
+
+function autostartValue() {
+  return '"' + process.execPath + '" --hidden';
+}
+
+function readAutostart() {
+  const r = spawnSync('reg', ['query', AUTOSTART_RUN, '/v', AUTOSTART_NAME], { windowsHide: true, encoding: 'utf8' });
+  return r.status === 0;
+}
+
+function writeAutostart(enable) {
+  if (!app.isPackaged) return false;
+  if (enable) {
+    const r = spawnSync('reg', ['add', AUTOSTART_RUN, '/v', AUTOSTART_NAME, '/t', 'REG_SZ', '/d', autostartValue(), '/f'],
+                        { windowsHide: true, encoding: 'utf8' });
+    return r.status === 0;
+  }
+  const r = spawnSync('reg', ['delete', AUTOSTART_RUN, '/v', AUTOSTART_NAME, '/f'], { windowsHide: true, encoding: 'utf8' });
+  return r.status === 0;
+}
+
+// 清掉历史遗留（旧版本目录已不存在的 electron.app.* 项）
+function cleanStaleAutostart() {
+  const r = spawnSync('reg', ['query', AUTOSTART_RUN], { windowsHide: true, encoding: 'utf8' });
+  if (r.status !== 0) return 0;
+  let removed = 0;
+  for (const line of String(r.stdout).split(/\r?\n/)) {
+    const m = /^\s{2,}(electron\.app\.[^\s]+)\s+REG_SZ\s+(.*)$/.exec(line);
+    if (!m) continue;
+    const name = m[1];
+    const data = m[2].trim().replace(/^"|"$/g, '');
+    if (!data.toLowerCase().includes('netrepair')) continue;
+    if (fs.existsSync(data)) continue;
+    spawnSync('reg', ['delete', AUTOSTART_RUN, '/v', name, '/f'], { windowsHide: true });
+    removed++;
+  }
+  return removed;
+}
+
+// 默认开启；用户显式关闭过（autoStart === false）则尊重
+function syncAutostart() {
+  if (!app.isPackaged) return;
+  const s = readSettings();
+  const want = s.autoStart !== false;
+  const removed = cleanStaleAutostart();
+  if (removed) logLine('INFO', 'autostart cleaned stale entries: ' + removed);
+  if (want) {
+    if (!readAutostart() || true) {
+      // 每次启动都重写，保证路径跟着版本走
+      writeAutostart(true);
+      logLine('INFO', 'autostart set -> ' + process.execPath);
+    }
+  } else {
+    writeAutostart(false);
+  }
+}
+/* ---------------- 拖动窗口（渲染层发起，主进程跟随光标） ---------------- */
+let dragTimer = null;
+let dragOrigin = null;
+
+function stopWindowDrag() {
+  if (dragTimer) { clearInterval(dragTimer); dragTimer = null; }
+  dragOrigin = null;
+}
+
+ipcMain.on('win-drag-start', () => {
+  if (!win || win.isDestroyed()) return;
+  if (dragTimer) return;
+  try {
+    const [wx, wy] = win.getPosition();
+    const cur = screen.getCursorScreenPoint();
+    dragOrigin = { wx, wy, cx: cur.x, cy: cur.y };
+    dragTimer = setInterval(() => {
+      if (!win || win.isDestroyed() || !dragOrigin) return stopWindowDrag();
+      const p = screen.getCursorScreenPoint();
+      const nx = dragOrigin.wx + (p.x - dragOrigin.cx);
+      const ny = dragOrigin.wy + (p.y - dragOrigin.cy);
+      if (Number.isFinite(nx) && Number.isFinite(ny)) win.setPosition(nx, ny);
+    }, 8);
+  } catch (e) {
+    stopWindowDrag();
+  }
+});
+
+ipcMain.on('win-drag-end', () => stopWindowDrag());
+
+/* ---------------- 进程 / 服务管理 ---------------- */
+function auditSys(action, target, res) {
+  try {
+    const dir = logDir();
+    fs.mkdirSync(dir, { recursive: true });
+    let detail = '';
+    if (res && res.steps) {
+      detail = res.steps.map(s => `${s.action}:${s.target}=${s.ok ? 'ok' : 'fail(' + s.msg + ')'}`).join(' | ');
+    } else if (res) {
+      detail = `ok=${res.ok} ${res.error || ''} ${res.name || ''}`.trim();
+    }
+    const line = `[${new Date().toISOString()}] ${action} ${target} => ${detail}\r\n`;
+    fs.appendFileSync(path.join(dir, 'sys-audit.log'), line, 'utf8');
+  } catch (e) {}
+}
+
+ipcMain.handle('procList', async () => callDirect(['--proclist']));
+
+ipcMain.handle('procKill', async (event, pid) => {
+  const id = Number(pid);
+  if (!Number.isInteger(id) || id <= 4) return { ok: false, error: 'BAD_PID', detail: 'PID 不合法或属于系统关键进程' };
+  let res = await callDirect(['--prockill', String(id)]);
+  if (res && res.error === 'NEED_ADMIN') res = await callElevated(['--prockill', String(id)]);
+  auditSys('kill', id, res);
+  logLine('INFO', 'prockill ' + id + ' -> ' + JSON.stringify(res && res.ok));
+  return res;
+});
+
+ipcMain.handle('svcList', async () => callDirect(['--svclist']));
+
+ipcMain.handle('svcCtl', async (event, spec) => {
+  const s = String(spec || '').trim();
+  // 只允许 "动作:服务名[=参数]" 用 | 连接，避免把任意参数透传给后端
+  const item = /^(start|stop|restart|starttype):[A-Za-z0-9_.\\-]+(=([a-z-]+))?$/;
+  const parts = s.split('|');
+  if (!s || parts.length > 20 || !parts.every(p => item.test(p))) {
+    return { ok: false, error: 'BAD_SPEC', steps: [] };
+  }
+  const res = await callElevated(['--svcctl', s]);
+  auditSys('svcctl', s, res);
+  logLine('INFO', 'svcctl ' + s + ' -> ' + JSON.stringify(res && res.ok));
+  return res;
+});
+
+/* ---------------- 设备清单：持久化 / 导出 / 上传 / 定时巡检 ---------------- */
+const DEVICES_FILE = path.join(app.getPath('userData'), 'netdevices.json');
+
+function loadDeviceBook() {
+  try {
+    const raw = fs.readFileSync(DEVICES_FILE, 'utf8').replace(/^\uFEFF/, '');
+    const j = JSON.parse(raw);
+    return (j && j.devices) || [];
+  } catch (e) { return []; }
+}
+
+function saveDeviceBook(devices) {
+  try {
+    fs.mkdirSync(path.dirname(DEVICES_FILE), { recursive: true });
+    fs.writeFileSync(DEVICES_FILE, JSON.stringify({ devices, updated: new Date().toISOString() }, null, 2), 'utf8');
+  } catch (e) { logLine('ERROR', 'saveDeviceBook: ' + e.message); }
+}
+
+// 合并扫描结果，返回本次新出现的设备
+function mergeDevices(scanItems) {
+  const book = loadDeviceBook();
+  const byMac = new Map();
+  const byIp = new Map();
+  book.forEach((d, i) => { if (d.mac) byMac.set(d.mac, i); byIp.set(d.ip, i); });
+
+  const now = new Date().toISOString();
+  const added = [];
+
+  for (const it of (scanItems || [])) {
+    if (!it.mac && !it.ip) continue;
+    let idx = it.mac ? byMac.get(it.mac) : undefined;
+    if (idx === undefined) idx = byIp.get(it.ip);
+
+    if (idx === undefined) {
+      const rec = {
+        ip: it.ip, mac: it.mac || '', name: it.name || '',
+        firstSeen: now, lastSeen: now, online: it.alive !== false
+      };
+      book.push(rec);
+      if (it.mac) byMac.set(it.mac, book.length - 1);
+      byIp.set(it.ip, book.length - 1);
+      added.push(rec);
+    } else {
+      const rec = book[idx];
+      rec.ip = it.ip;
+      if (it.mac) rec.mac = it.mac;
+      if (it.name) rec.name = it.name;
+      rec.lastSeen = now;
+      rec.online = it.alive !== false;
+    }
+  }
+  // 本次未出现的标记为离线
+  const seenIps = new Set((scanItems || []).map(x => x.ip));
+  book.forEach(d => { if (!seenIps.has(d.ip)) d.online = false; });
+
+  saveDeviceBook(book);
+  return { book, added };
+}
+
+function toCsv(devices) {
+  const head = 'IP,MAC,名称,在线,首次发现,最后发现';
+  const rows = devices.map(d => [
+    d.ip, d.mac || '', (d.name || '').replace(/,/g, ' '),
+    d.online ? '是' : '否', d.firstSeen || '', d.lastSeen || ''
+  ].join(','));
+  return '\uFEFF' + head + '\n' + rows.join('\n');
+}
+
+ipcMain.handle('deviceBook', async () => ({ devices: loadDeviceBook() }));
+
+ipcMain.handle('deviceExport', async (event, format) => {
+  const { canceled, filePath } = await dialog.showSaveDialog({
+    title: '导出设备清单',
+    defaultPath: '设备清单-' + new Date().toISOString().slice(0, 10) + (format === 'csv' ? '.csv' : '.json'),
+    filters: format === 'csv' ? [{ name: 'CSV', extensions: ['csv'] }] : [{ name: 'JSON', extensions: ['json'] }]
+  });
+  if (canceled || !filePath) return { ok: false, cancelled: true };
+  const devices = loadDeviceBook();
+  const content = format === 'csv' ? toCsv(devices)
+    : JSON.stringify({ devices, exported: new Date().toISOString() }, null, 2);
+  fs.writeFileSync(filePath, content, 'utf8');
+  logLine('INFO', 'deviceExport ' + filePath + ' (' + devices.length + ')');
+  return { ok: true, path: filePath, count: devices.length };
+});
+
+// WebDAV / HTTP PUT 上传（走 Node，天然支持 HTTPS 与各种认证）
+function httpPutJson(url, body, user, pass) {
+  return new Promise((resolve) => {
+    let u;
+    try { u = new URL(url); } catch (e) { return resolve({ ok: false, error: 'URL 格式不正确' }); }
+    const mod = u.protocol === 'https:' ? require('https') : require('http');
+    const buf = Buffer.from(body, 'utf8');
+    const headers = {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Length': buf.length
+    };
+    if (user) headers.Authorization = 'Basic ' + Buffer.from(user + ':' + pass, 'utf8').toString('base64');
+
+    const req = mod.request({
+      method: 'PUT',
+      hostname: u.hostname,
+      port: u.port || (u.protocol === 'https:' ? 443 : 80),
+      path: u.pathname + (u.search || ''),
+      headers,
+      timeout: 60000
+    }, (res) => {
+      let text = '';
+      res.on('data', (d) => { text += d.toString(); });
+      res.on('end', () => {
+        resolve({
+          ok: res.statusCode >= 200 && res.statusCode < 300,
+          status: res.statusCode,
+          bytes: buf.length,
+          detail: text.slice(0, 200)
+        });
+      });
+    });
+    req.on('error', (e) => resolve({ ok: false, error: e.message }));
+    req.on('timeout', () => { req.destroy(); resolve({ ok: false, error: '连接超时' }); });
+    req.write(buf);
+    req.end();
+  });
+}
+
+ipcMain.handle('deviceUpload', async (event, cfg) => {
+  const c = cfg || {};
+  if (!c.url) return { ok: false, error: 'NO_URL' };
+  const payload = JSON.stringify({
+    devices: loadDeviceBook(),
+    uploaded: new Date().toISOString(),
+    machine: os.hostname()
+  }, null, 2);
+  const res = await httpPutJson(c.url, payload, c.user || '', c.pass || '');
+  logLine('INFO', 'deviceUpload -> ok=' + res.ok + ' status=' + (res.status || res.error));
+  return res;
+});
+
+let netScanTimer = null;
+function applyNetScanSchedule() {
+  if (netScanTimer) { clearInterval(netScanTimer); netScanTimer = null; }
+  const s = readSettings();
+  const interval = Number(s.netScanInterval || 0);
+  if (interval < 30000) return;
+  netScanTimer = setInterval(async () => {
+    try {
+      const r = await callDirect(['--lanscan']);
+      if (!r || !r.items) return;
+      const { added } = mergeDevices(r.items);
+      if (added.length && Notification.isSupported()) {
+        new Notification({
+          title: '发现新设备',
+          body: added.slice(0, 3).map(d => d.ip + (d.mac ? ' / ' + d.mac : '')).join('\n')
+        }).show();
+      }
+      if (win && !win.isDestroyed()) win.webContents.send('net-devices-updated', { added: added.length });
+    } catch (e) { logLine('ERROR', 'net scan timer: ' + e.message); }
+  }, interval);
+  logLine('INFO', 'net scan schedule = ' + interval + 'ms');
+}
+
+ipcMain.handle('lanScan', async (event, opts) => {
+  const deep = !!(opts && opts.deep);
+  const r = await callDirect(deep ? ['--lanscan', 'deep'] : ['--lanscan']);
+  if (r && r.items) {
+    const { added } = mergeDevices(r.items);
+    r.added = added.length;
+  }
+  return r;
+});
+
+ipcMain.handle('vulnScan', async (event, ip) => callDirect(['--vulnscan', String(ip || '')]));
+ipcMain.handle('resetWindowBounds', async () => {
+  writeSettings({ windowBounds: { width: 960, height: 640, x: null, y: null } });
+  if (win && !win.isDestroyed()) {
+    win.setSize(960, 640);
+    win.center();
+  }
+  logLine('INFO', 'window bounds reset to 960x640');
+  return { ok: true, width: 960, height: 640 };
+});
+
+ipcMain.handle('secAudit', async () => callDirect(['--secaudit']));
+ipcMain.handle('harden', async (event, action) => {
+  const act = String(action || 'all');
+  const res = await callElevated(['--harden', act]);
+  logLine('INFO', 'harden ' + act + ' -> ' + JSON.stringify(res && res.ok));
+  return res;
+});
+ipcMain.handle('speedTest', async (event, opts) => {
+  const down = String((opts && opts.down) || 10);
+  const up = String((opts && opts.up) || 0);
+  return callDirect(['--speedtest', down, up]);
+});
+ipcMain.handle('netPorts', async () => callDirect(['--ports']));
+ipcMain.handle('netWifi', async () => callDirect(['--wifi']));
+ipcMain.handle('wakeOnLan', async (event, mac) => callDirect(['--wol', String(mac || '')]));
+
+ipcMain.handle('bigFiles', async (event, opts) => {
+  const minMB = String((opts && opts.minMB) || 500);
+  const drive = String((opts && opts.drive) || 'C:');
+  return callStreaming(['--bigfiles', minMB, drive, '150'], (p) => {
+    try { event.sender.send('big-progress', p); } catch (e) {}
+  });
+});
+
+ipcMain.handle('listDrives', async () => {
+  const out = [];
+  for (const d of ['C:', 'D:', 'E:', 'F:', 'G:', 'H:', 'I:', 'J:']) {
+    try { if (fs.existsSync(d + '\\')) out.push(d); } catch (e) {}
+  }
+  return out;
+});
+
+ipcMain.handle('showInFolder', async (event, p) => {
+  try { shell.showItemInFolder(String(p || '')); return true; } catch (e) { return false; }
+});
+
+ipcMain.handle('estimate', async (event, id) => {
+  logLine('INFO', 'estimate ' + id);
+  return callDirect(['--estimate', String(id || '')]);
+});
+
+ipcMain.handle('secScan', async () => {
+  return callDirect(['--secscan']);
+});
+
+ipcMain.handle('cleanScan', async (event) => {
+  return callStreaming(['--clean-scan'], (p) => {
+    try { event.sender.send('clean-progress', p); } catch (e) {}
+  });
+});
+
+ipcMain.handle('clean', async (event, ids) => {
+  const list = Array.isArray(ids) ? ids.join(',') : String(ids || '');
+  if (!list) return { error: 'EMPTY_SELECTION' };
+  let res = await callDirect(['--clean', list]);
+  if (res && (res.elevated === false || res.error === 'NEED_ADMIN')) {
+    res = await callElevated(['--clean', list]);
+  }
+  auditClean(ids, res);
+  logLine('INFO', 'clean -> freed=' + ((res && res.freedBytes) || 0));
+  return res;
+});
+
+/* ---------- 设置 ---------- */
+const SETTINGS_DEFAULT = { autoScan: true, showAdvanced: true, confirmClean: false, closeToTray: true, windowBounds: null };
+
+function settingsFile() {
+  return path.join(app.getPath('userData'), 'settings.json');
+}
+
+function readSettings() {
+  try {
+    const raw = fs.readFileSync(settingsFile(), 'utf8');
+    return Object.assign({}, SETTINGS_DEFAULT, JSON.parse(raw));
+  } catch (e) {
+    return Object.assign({}, SETTINGS_DEFAULT);
+  }
+}
+
+ipcMain.handle('getSettings', async () => readSettings());
+
+function writeSettings(partial) {
+  const merged = Object.assign({}, SETTINGS_DEFAULT, readSettings(), partial || {});
+  try {
+    fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
+    fs.writeFileSync(settingsFile(), JSON.stringify(merged, null, 2), 'utf8');
+  } catch (e) {
+    logLine('ERROR', 'writeSettings: ' + e.message);
+  }
+  return merged;
+}
+
+ipcMain.handle('setSettings', async (event, obj) => writeSettings(obj));
+
+ipcMain.handle('getAutostart', async () => readAutostart());
+
+ipcMain.handle('setAutostart', async (event, enable) => {
+  writeSettings({ autoStart: !!enable });
+  const ok = writeAutostart(!!enable);
+  logLine('INFO', 'autostart -> ' + !!enable + ' (' + ok + ')');
+  return readAutostart();
+});
+
+ipcMain.handle('buildInfo', async () => {
+  try {
+    const p = path.join(__dirname, 'build.json');
+    const raw = fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, '');
+    return JSON.parse(raw);
+  } catch (e) { return null; }
+});
+
+ipcMain.handle('coreVersion', async () => {
+  try {
+    const r = spawnSync(EXE, ['--version'], { encoding: 'utf8', windowsHide: true, timeout: 5000 });
+    const m = /"version"\s*:\s*"([^"]+)"/.exec(r.stdout || '');
+    return m ? m[1] : null;
+  } catch (e) {
+    return null;
+  }
+});
+
+ipcMain.handle('fix', async (event, id) => {
+  let res = await callDirect(['--fix', id]);
+  if (res && res.elevated === false) {
+    res = await callElevated(['--fix', id]);
+  }
+  return res;
+});
+
+ipcMain.handle('fixAll', async () => {
+  let res = await callDirect(['--fix-all']);
+  if (res && res.elevated === false) {
+    res = await callElevated(['--fix-all']);
+  }
+  return res;
+});
+
+ipcMain.handle('openHosts', async () => {
+  shell.openPath('C:\\Windows\\System32\\drivers\\etc\\hosts');
+});
+
+ipcMain.handle('openLogs', async () => {
+  try { fs.mkdirSync(logDir(), { recursive: true }); } catch (e) {}
+  shell.openPath(logDir());
+});
+
+ipcMain.handle('openProxySettings', async () => {
+  shell.openExternal('ms-settings:network-proxy');
+});
+
+/* ---------------- 托盘 ---------------- */
+function showWindow(view) {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  if (view) {
+    try { win.webContents.send('switch-view', view); } catch (e) {}
+  }
+}
+
+function createTray() {
+  if (tray) return;
+  const iconPath = path.join(__dirname, 'icon.ico');
+  let img = nativeImage.createFromPath(iconPath);
+  if (img.isEmpty()) {
+    img = nativeImage.createFromPath(path.join(__dirname, 'renderer', 'logo.png'));
+  }
+  tray = new Tray(img);
+  tray.setToolTip('安全卫士 · 网络修复 / 垃圾清理');
+
+  const menu = Menu.buildFromTemplate([
+    { label: '打开主界面', click: () => showWindow() },
+    { type: 'separator' },
+    { label: '网络修复', click: () => showWindow('network') },
+    { label: '垃圾清理', click: () => showWindow('clean') },
+    { label: '系统管理', click: () => showWindow('sys') },
+    { label: '设置', click: () => showWindow('settings') },
+    { type: 'separator' },
+    { label: '退出', click: () => { isQuitting = true; app.quit(); } }
+  ]);
+  tray.setContextMenu(menu);
+  tray.on('double-click', () => showWindow());
+  tray.on('click', () => showWindow());
+}
+
+app.on('before-quit', () => { isQuitting = true; });
+
+// 单实例：重复启动时唤出已有窗口
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', (event, argv) => showWindow(parseViewArg(argv)));
+  logLine('INFO', 'app start v' + app.getVersion());
+}
+
+app.whenReady().then(() => {
+  createWindow();
+  try { applyNetScanSchedule(); } catch (e) {}
+  try { syncAutostart(); } catch (e) { logLine('ERROR', 'syncAutostart: ' + e.message); }
+  createTray();
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    else showWindow();
+  });
+});
+
+app.on('window-all-closed', () => {
+  // 有托盘时常驻后台，只有显式退出才结束进程
+  if (isQuitting && process.platform !== 'darwin') app.quit();
+});

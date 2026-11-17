@@ -1,0 +1,70 @@
+{
+  "name": "safe-center",
+  "version": "2.4.1",
+  "description": "安全卫士 - 网络修复 / 垃圾清理 / 系统设置",
+  "main": "main.js",
+  "author": "NetRepair",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis --x64"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.0",
+    "electron": "^45.3.1",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.safecenter.desktop",
+    "productName": "安全卫士",
+    "copyright": "Copyright © 2026 SafeCenter",
+    "electronDist": "node_modules/electron/dist",
+    "directories": {
+      "output": "../dist-installer"
+    },
+    "files": [
+      "**/*",
+      "!node_modules/**/*",
+      "!installer.nsh",
+      "!build.ps1"
+    ],
+    "extraResources": [
+      {
+        "from": "../core",
+        "to": "core",
+        "filter": [
+          "NetRepair.exe"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "icon.ico",
+      "artifactName": "安全卫士-${version}-安装包.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "安全卫士",
+      "installerIcon": "icon.ico",
+      "uninstallerIcon": "icon.ico",
+      "installerHeaderIcon": "icon.ico",
+      "deleteAppDataOnUninstall": false,
+      "include": "installer.nsh",
+      "runAfterFinish": true,
+      "menuCategory": false,
+      "artifactName": "安全卫士-${version}-安装包.${ext}"
+    }
+  }
+}

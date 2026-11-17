@@ -1,0 +1,7 @@
+# 统一换行：仓库内统一 LF，检出时 Windows 脚本保留 CRLF
+* text=auto
+*.bat  text eol=crlf
+*.ps1  text eol=crlf
+*.png  binary
+*.ico  binary
+*.exe  binary

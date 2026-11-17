@@ -1,0 +1,24 @@
+{
+  "files.exclude": {
+    "**/node_modules": true,
+    "**/dist": true,
+    "**/dist-installer": true,
+    "core/*.obj": true,
+    "core/*.pdb": true
+  },
+  "search.exclude": {
+    "**/node_modules": true,
+    "**/dist": true,
+    "**/dist-installer": true,
+    "**/*.pdb": true
+  },
+  "files.associations": {
+    "*.nsh": "nsis"
+  },
+  "files.eol": "\n",
+  "editor.tabSize": 2,
+  "[cpp]": {
+    "editor.tabSize": 4
+  },
+  "terminal.integrated.cwd": "${workspaceFolder}"
+}

@@ -1,0 +1,92 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('api', {
+  // 网络修复
+  scan: () => ipcRenderer.invoke('scan'),
+  fix: (id) => ipcRenderer.invoke('fix', id),
+  fixAll: () => ipcRenderer.invoke('fixAll'),
+
+  // 垃圾清理
+  cleanScan: () => ipcRenderer.invoke('cleanScan'),
+  clean: (ids) => ipcRenderer.invoke('clean', ids),
+  onCleanProgress: (cb) => {
+    ipcRenderer.on('clean-progress', (event, payload) => cb(payload));
+  },
+
+  // 托盘 => 切换视图
+  onSwitchView: (cb) => { ipcRenderer.on('switch-view', (e, v) => cb(v)); },
+
+  // 大小估算
+  estimate: (id) => ipcRenderer.invoke('estimate', id),
+
+  // 安全检查
+  secAudit: () => ipcRenderer.invoke('secAudit'),
+  resetWindowBounds: () => ipcRenderer.invoke('resetWindowBounds'),
+  harden: (a) => ipcRenderer.invoke('harden', a),
+
+  // 设备清单
+  deviceBook: () => ipcRenderer.invoke('deviceBook'),
+  deviceExport: (f) => ipcRenderer.invoke('deviceExport', f),
+  deviceUpload: (c) => ipcRenderer.invoke('deviceUpload', c),
+  vulnScan: (ip) => ipcRenderer.invoke('vulnScan', ip),
+  onDevicesUpdated: (cb) => { ipcRenderer.on('net-devices-updated', (e, v) => cb(v)); },
+
+  // 端口扫描 / 连接
+  portScan: (o) => ipcRenderer.invoke('portScan', o),
+  conns: () => ipcRenderer.invoke('conns'),
+  onScanProgress: (cb) => { ipcRenderer.on('scan-progress', (e, v) => cb(v)); },
+
+  // 蓝屏
+  bsodScan: () => ipcRenderer.invoke('bsodScan'),
+  bsodFix: (a) => ipcRenderer.invoke('bsodFix', a),
+
+  // 绿盾驱动
+  ldStatus: () => ipcRenderer.invoke('ldStatus'),
+  ldCtl: (a) => ipcRenderer.invoke('ldCtl', a),
+
+  // 系统（进程 / 服务）
+  procList: () => ipcRenderer.invoke('procList'),
+  procKill: (pid) => ipcRenderer.invoke('procKill', pid),
+  svcList: () => ipcRenderer.invoke('svcList'),
+  svcCtl: (spec) => ipcRenderer.invoke('svcCtl', spec),
+
+  // 窗口拖动（按住内容区任意位置）
+  startDrag: () => ipcRenderer.send('win-drag-start'),
+  endDrag: () => ipcRenderer.send('win-drag-end'),
+
+  // 网络管理
+  netInfo: () => ipcRenderer.invoke('netInfo'),
+  publicIp: () => ipcRenderer.invoke('publicIp'),
+  lanScan: (o) => ipcRenderer.invoke('lanScan', o),
+  speedTest: (o) => ipcRenderer.invoke('speedTest', o),
+  netPorts: () => ipcRenderer.invoke('netPorts'),
+  netWifi: () => ipcRenderer.invoke('netWifi'),
+  wakeOnLan: (mac) => ipcRenderer.invoke('wakeOnLan', mac),
+
+  // 大文件
+  bigFiles: (opts) => ipcRenderer.invoke('bigFiles', opts),
+  listDrives: () => ipcRenderer.invoke('listDrives'),
+  showInFolder: (p) => ipcRenderer.invoke('showInFolder', p),
+  onBigProgress: (cb) => { ipcRenderer.on('big-progress', (e, v) => cb(v)); },
+
+  // 资源管理器集成
+  getClassicMenu: () => ipcRenderer.invoke('getClassicMenu'),
+  setClassicMenu: (v) => ipcRenderer.invoke('setClassicMenu', v),
+  restartExplorer: () => ipcRenderer.invoke('restartExplorer'),
+
+  // 系统防护
+  secScan: () => ipcRenderer.invoke('secScan'),
+
+  // 设置
+  getSettings: () => ipcRenderer.invoke('getSettings'),
+  setSettings: (obj) => ipcRenderer.invoke('setSettings', obj),
+  getAutostart: () => ipcRenderer.invoke('getAutostart'),
+  setAutostart: (v) => ipcRenderer.invoke('setAutostart', v),
+  coreVersion: () => ipcRenderer.invoke('coreVersion'),
+  buildInfo: () => ipcRenderer.invoke('buildInfo'),
+
+  // 系统
+  openLogs: () => ipcRenderer.invoke('openLogs'),
+  openHosts: () => ipcRenderer.invoke('openHosts'),
+  openProxySettings: () => ipcRenderer.invoke('openProxySettings')
+});

@@ -1,0 +1,88 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "① Electron 主进程（含渲染进程调试端口）",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/app",
+      "runtimeExecutable": "${workspaceFolder}/app/node_modules/electron/dist/electron.exe",
+      "runtimeArgs": [
+        ".",
+        "--remote-debugging-port=9222"
+      ],
+      "env": {
+        "NETREPAIR_VIEW": ""
+      },
+      "console": "integratedTerminal",
+      "internalConsoleOptions": "neverOpen",
+      "skipFiles": ["<node_internals>/**"],
+      "presentation": {
+        "group": "electron",
+        "order": 1
+      }
+    },
+    {
+      "name": "② 渲染进程 / 页面（Chrome DevTools 协议）",
+      "type": "chrome",
+      "request": "attach",
+      "port": 9222,
+      "webRoot": "${workspaceFolder}/app/renderer",
+      "timeout": 15000,
+      "presentation": {
+        "group": "electron",
+        "order": 2
+      }
+    },
+    {
+      "name": "③ C++ 后端（诊断模式，先编译调试版）",
+      "type": "cppvsdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/core/NetRepair-debug.exe",
+      "args": ["--scan"],
+      "cwd": "${workspaceFolder}/core",
+      "console": "integratedTerminal",
+      "preLaunchTask": "core: build (debug)",
+      "stopAtEntry": false,
+      "presentation": {
+        "group": "backend",
+        "order": 1
+      }
+    },
+    {
+      "name": "④ C++ 后端（清理扫描，参数可改）",
+      "type": "cppvsdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/core/NetRepair-debug.exe",
+      "args": ["--clean-scan", "--out", "${workspaceFolder}/core/out.json"],
+      "cwd": "${workspaceFolder}/core",
+      "console": "integratedTerminal",
+      "preLaunchTask": "core: build (debug)",
+      "presentation": {
+        "group": "backend",
+        "order": 2
+      }
+    },
+    {
+      "name": "⑤ 附加到已运行的后端进程",
+      "type": "cppvsdbg",
+      "request": "attach",
+      "processId": "${command:pickProcess}",
+      "presentation": {
+        "group": "backend",
+        "order": 3
+      }
+    }
+  ],
+  "compounds": [
+    {
+      "name": "全部启动（主进程 + 渲染进程）",
+      "configurations": ["① Electron 主进程（含渲染进程调试端口）", "② 渲染进程 / 页面（Chrome DevTools 协议）"],
+      "stopAll": true,
+      "presentation": {
+        "group": "electron",
+        "order": 3
+      }
+    }
+  ]
+}

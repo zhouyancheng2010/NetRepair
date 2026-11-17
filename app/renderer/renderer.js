@@ -1,0 +1,1732 @@
+'use strict';
+
+const $ = (id) => document.getElementById(id);
+const CIRC = 578;
+
+const ICONS = {
+  ok: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4.5 4.5L19 7"/></svg>',
+  warn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 7v6"/><path d="M12 17h.01"/></svg>',
+  err: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M7 7l10 10M17 7 7 17"/></svg>'
+};
+
+const state = {
+  view: 'network',
+  net: null,
+  netBusy: false,
+  fixing: false,
+  clean: null,
+  cleanBusy: false,
+  settings: { autoScan: true, showAdvanced: true, confirmClean: false, closeToTray: true }
+};
+
+/* ---------------- 通用 ---------------- */
+function toast(msg, type = '') {
+  const t = $('toast');
+  t.textContent = msg;
+  t.className = 'toast show ' + type;
+  clearTimeout(t._timer);
+  t._timer = setTimeout(() => { t.className = 'toast ' + type; }, 4200);
+}
+
+function fmtSize(bytes) {
+  if (!bytes) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let v = bytes, i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return (v >= 100 ? Math.round(v) : v.toFixed(v >= 10 ? 0 : 1)) + ' ' + units[i];
+}
+
+function switchView(name) {
+  state.view = name;
+  document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.view === name));
+  document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
+  const titles = { network: '网络修复', nm: '网络管理', clean: '垃圾清理', big: '大文件', bsod: '蓝屏修复', audit: '安全检查', sys: '系统', settings: '设置' };
+  $('pageTitle').textContent = titles[name] || '';
+
+  if (name === 'clean' && !state.clean && !state.cleanBusy) loadClean();
+  if (name === 'settings') { renderSettings(); loadCoreVersion(); loadSec(); }
+  if (name === 'big') initBigView();
+  if (name === 'nm') initNmView();
+  if (name === 'bsod') loadBsod();
+  if (name === 'audit') loadAudit();
+  if (name === 'sys') initSysView();
+}
+
+/* ---------------- 网络修复 ---------------- */
+function refreshFixButton() {
+  const items = (state.net && state.net.items) || [];
+  const fixable = items.filter(i => i.fixable);
+  $('btnFixAll').disabled = fixable.length === 0 || state.netBusy || state.fixing;
+}
+
+function setNetBusy(v, hintText) {
+  state.netBusy = v;
+  document.body.classList.toggle('busy', v && state.view === 'network');
+  $('btnRescan').disabled = v;
+  if (v) $('hint').lastChild.textContent = hintText || ' 正在检测，请稍候…';
+  refreshFixButton();
+}
+
+function animateScore(target) {
+  const el = $('score');
+  const t0 = performance.now();
+  const dur = 900;
+  function step(now) {
+    const p = Math.min(1, (now - t0) / dur);
+    const eased = 1 - Math.pow(1 - p, 3);
+    el.textContent = Math.round(target * eased);
+    if (p < 1) requestAnimationFrame(step);
+  }
+  requestAnimationFrame(step);
+}
+
+function renderNet(data) {
+  state.net = data;
+
+  if (data.error) {
+    $('verdict').textContent = '检测失败';
+    $('verdict').className = 'verdict err';
+    $('verdictSub').textContent = data.detail || '无法调用本地检测程序';
+    toast('检测失败：' + (data.detail || data.error), 'err');
+    return;
+  }
+
+  const score = data.score || 0;
+  const ring = $('ring');
+  ring.style.strokeDashoffset = String(CIRC - (CIRC * score) / 100);
+  ring.style.stroke = score >= 90 ? '#34d399' : score >= 70 ? '#fbbf24' : '#f87171';
+  animateScore(score);
+
+  const items = data.items || [];
+  const errs = items.filter(i => i.status === 'err').length;
+  const warns = items.filter(i => i.status === 'warn').length;
+  const problems = errs + warns;
+
+  const v = $('verdict');
+  if (problems === 0) {
+    v.textContent = '网络状态良好';
+    v.className = 'verdict ok';
+    $('verdictSub').textContent = '各项检查全部通过，无需修复';
+  } else if (errs > 0) {
+    v.textContent = `发现 ${problems} 项问题`;
+    v.className = 'verdict err';
+    $('verdictSub').textContent = `其中 ${errs} 项严重、${warns} 项需关注，建议立即修复`;
+  } else {
+    v.textContent = `发现 ${problems} 项需关注`;
+    v.className = 'verdict warn';
+    $('verdictSub').textContent = '可以一键修复，或逐项处理';
+  }
+
+  const pill = $('adminPill');
+  if (data.elevated) { pill.textContent = '管理员权限'; pill.className = 'pill good'; }
+  else { pill.textContent = '普通权限'; pill.className = 'pill bad'; }
+
+  $('listCount').textContent = `${data.okCount || 0} / ${data.total || 0} 通过`;
+
+  const list = $('list');
+  list.innerHTML = '';
+  items.forEach((it, idx) => {
+    const el = document.createElement('div');
+    el.className = `item ${it.status}`;
+    el.style.animationDelay = `${idx * 45}ms`;
+
+    const dot = document.createElement('div');
+    dot.className = 'dot';
+    dot.innerHTML = ICONS[it.status] || ICONS.warn;
+
+    const body = document.createElement('div');
+    body.className = 'body';
+    const name = document.createElement('div');
+    name.className = 'name';
+    name.textContent = it.name;
+    const detail = document.createElement('div');
+    detail.className = 'detail';
+    detail.textContent = it.detail || '';
+    detail.title = it.detail || '';
+    body.append(name, detail);
+
+    el.append(dot, body);
+
+    if (it.fixable) {
+      const chip = document.createElement('button');
+      chip.className = 'chip';
+      chip.textContent = it.fixLabel || '修复';
+      chip.addEventListener('click', () => fixOne(it, chip));
+      el.append(chip);
+    }
+    list.append(el);
+  });
+
+  const fixable = items.filter(i => i.fixable);
+  refreshFixButton();
+  $('hint').lastChild.textContent = fixable.length
+    ? ` 有 ${fixable.length} 项可自动修复，需管理员权限（弹出一次 UAC）`
+    : ' 修复需要管理员权限，会弹出一次 UAC 确认';
+}
+
+async function scanNet() {
+  setNetBusy(true, ' 正在检测，请稍候…');
+  try {
+    const data = await window.api.scan();
+    renderNet(data);
+  } catch (e) {
+    toast('检测异常：' + e.message, 'err');
+  } finally {
+    setNetBusy(false);
+  }
+}
+
+function explainError(res) {
+  if (res.error === 'UAC_CANCELLED') return '已取消管理员授权，本次未做任何修改';
+  if (res.error === 'ELEVATED_FAILED') return '提权执行失败：' + (res.detail || '');
+  if (res.error === 'BACKEND_FAILED') return '调用本地程序失败：' + (res.detail || '');
+  if (res.error === 'NEED_ADMIN') return '此操作需要管理员权限';
+  return '操作失败';
+}
+
+async function fixOne(item, chip) {
+  if (state.fixing || state.netBusy) return;
+  state.fixing = true;
+  chip.disabled = true;
+  chip.textContent = '修复中…';
+  try {
+    const res = await window.api.fix(item.id);
+    if (res.error) {
+      toast(explainError(res), 'err');
+      chip.disabled = false;
+      chip.textContent = item.fixLabel || '修复';
+    } else if (res.fix) {
+      if (res.fix.ok) {
+        toast('已修复：' + res.fix.message, 'ok');
+        chip.textContent = '已修复';
+        chip.classList.add('done');
+        renderNet(res);
+      } else {
+        toast('修复未成功：' + res.fix.message, 'err');
+        chip.disabled = false;
+        chip.textContent = item.fixLabel || '修复';
+      }
+    }
+  } catch (e) {
+    toast('修复异常：' + e.message, 'err');
+  } finally {
+    state.fixing = false;
+    refreshFixButton();
+  }
+}
+
+async function fixAll() {
+  if (state.fixing || state.netBusy || !state.net) return;
+  const fixable = (state.net.items || []).filter(i => i.fixable);
+  if (!fixable.length) return;
+
+  state.fixing = true;
+  refreshFixButton();
+  $('btnRescan').disabled = true;
+  document.body.classList.add('busy');
+  $('verdict').textContent = '正在修复…';
+  $('verdict').className = 'verdict warn';
+
+  try {
+    const res = await window.api.fixAll();
+    if (res.error) {
+      toast(explainError(res), 'err');
+    } else if (res.fix) {
+      toast(res.fix.ok ? '修复完成：' + res.fix.message : '部分修复失败：' + res.fix.message,
+            res.fix.ok ? 'ok' : 'err');
+      renderNet(res);
+    }
+  } catch (e) {
+    toast('修复异常：' + e.message, 'err');
+  } finally {
+    state.fixing = false;
+    document.body.classList.remove('busy');
+    $('btnRescan').disabled = false;
+    refreshFixButton();
+  }
+}
+
+/* ---------------- 垃圾清理 ---------------- */
+function renderCleanLoading() {
+  $('cleanTotalSize').textContent = '扫描中…';
+  $('cleanMeta').textContent = '正在统计可清理的项目，请稍候';
+  $('cleanList').innerHTML = '<div class="empty-tip">正在扫描，首次扫描约需 5-10 秒…</div>';
+  $('btnClean').disabled = true;
+  $('chkAll').checked = true;
+}
+
+function visibleCleanItems() {
+  const items = (state.clean && state.clean.items) || [];
+  return state.settings.showAdvanced ? items : items.filter(i => i.safety !== 'careful');
+}
+
+function renderClean() {
+  const items = visibleCleanItems();
+  const total = items.reduce((s, i) => s + (i.bytes || 0), 0);
+  const unknownCount = items.filter(i => i.unknown).length;
+  $('cleanTotalSize').textContent = fmtSize(total);
+  $('cleanMeta').textContent = items.length
+    ? `共 ${items.length} 项可清理${unknownCount ? `（其中 ${unknownCount} 项按实际释放计算）` : ''} · 勾选后点击「立即清理」`
+    : '未发现可清理的项目，磁盘很干净';
+
+  const list = $('cleanList');
+  list.innerHTML = '';
+
+  if (!items.length) {
+    list.innerHTML = '<div class="empty-tip">暂时没有可清理的内容</div>';
+    updateCleanFooter();
+    return;
+  }
+
+  let idx = 0;
+  items.forEach(it => {
+    const el = document.createElement('label');
+    el.className = 'clean-item picked';
+    el.style.animationDelay = `${idx++ * 35}ms`;
+
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    // 谨慎项默认不勾选
+    cb.checked = it.safety !== 'careful';
+    cb.addEventListener('change', updateCleanFooter);
+
+    const mid = document.createElement('div');
+    const nm = document.createElement('div');
+    nm.className = 'ci-name';
+    nm.textContent = it.name;
+    if (it.safety === 'careful') {
+      const tag = document.createElement('span');
+      tag.className = 'tag-careful';
+      tag.textContent = '谨慎';
+      nm.append(tag);
+    }
+    const note = document.createElement('div');
+    note.className = 'ci-note';
+    note.textContent = it.note || '';
+    mid.append(nm, note);
+
+    const size = document.createElement('div');
+    size.className = 'ci-size';
+    if (it.unknown) {
+      const btn = document.createElement('button');
+      btn.className = 'chip';
+      btn.textContent = it.id === 'winsxs' ? '估算（约2分钟）' : '估算';
+      btn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        estimateItem(it, btn, size);
+      });
+      size.appendChild(btn);
+    } else {
+      size.textContent = fmtSize(it.bytes);
+    }
+
+    el.append(cb, mid, size);
+    el.dataset.id = it.id;
+    el.dataset.bytes = String(it.bytes || 0);
+    el.dataset.unknown = it.unknown ? '1' : '0';
+    el.dataset.safety = it.safety;
+    list.append(el);
+  });
+
+  updateCleanFooter();
+  maybeAutoEstimate();
+}
+
+/* ---------------- 大小估算 ---------------- */
+let autoEstimated = false;
+
+async function estimateItem(it, btn, wrap) {
+  if (btn.disabled) return;
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '估算中…';
+  if (it.id === 'winsxs') {
+    toast('正在分析组件存储，约需 1–2 分钟，请保持程序运行');
+  }
+  try {
+    const r = await window.api.estimate(it.id);
+    if (r && r.ok) {
+      it.bytes = r.bytes;
+      it.unknown = false;
+      const target = (state.clean.items || []).find(x => x.id === it.id);
+      if (target) { target.bytes = r.bytes; target.unknown = false; }
+      wrap.textContent = fmtSize(r.bytes);
+      toast(r.detail || '估算完成', 'ok');
+      renderCleanTotals();
+    } else {
+      btn.disabled = false;
+      btn.textContent = old;
+      toast((r && r.detail) || '估算失败', 'err');
+    }
+  } catch (e) {
+    btn.disabled = false;
+    btn.textContent = old;
+    toast('估算失败：' + e.message, 'err');
+  }
+}
+
+async function maybeAutoEstimate() {
+  if (autoEstimated) return;
+  autoEstimated = true;
+  const items = (state.clean && state.clean.items) || [];
+  const rp = items.find(i => i.id === 'restorepoints' && i.unknown);
+  if (!rp) return;
+  try {
+    const r = await window.api.estimate('restorepoints');
+    if (r && r.ok) {
+      rp.bytes = r.bytes;
+      rp.unknown = false;
+      renderClean();
+    }
+  } catch (e) { /* 静默 */ }
+}
+
+function renderCleanTotals() {
+  const items = visibleCleanItems();
+  const total = items.reduce((s, i) => s + (i.bytes || 0), 0);
+  const unknownCount = items.filter(i => i.unknown).length;
+  $('cleanTotalSize').textContent = fmtSize(total);
+  $('cleanMeta').textContent = items.length
+    ? `共 ${items.length} 项可清理${unknownCount ? `（其中 ${unknownCount} 项待估算）` : ''} · 勾选后点击「立即清理」`
+    : '未发现可清理的项目，磁盘很干净';
+  updateCleanFooter();
+}
+
+function selectedCleanItems() {
+  return Array.from(document.querySelectorAll('#cleanList .clean-item'))
+    .filter(el => el.querySelector('input[type="checkbox"]').checked)
+    .map(el => ({ id: el.dataset.id, bytes: Number(el.dataset.bytes) }));
+}
+
+function updateCleanFooter() {
+  const sel = selectedCleanItems();
+  const bytes = sel.reduce((s, x) => s + x.bytes, 0);
+  $('cleanSelected').textContent = sel.length ? `已选 ${sel.length} 项 · ${fmtSize(bytes)}` : '未选择项目';
+  $('btnClean').disabled = sel.length === 0 || state.cleanBusy;
+
+  const boxes = Array.from(document.querySelectorAll('#cleanList input[type="checkbox"]'));
+  const all = boxes.length > 0 && boxes.every(b => b.checked);
+  const none = boxes.every(b => !b.checked);
+  $('chkAll').checked = all;
+  $('chkAll').indeterminate = !all && !none;
+
+  document.querySelectorAll('#cleanList .clean-item').forEach(el => {
+    el.classList.toggle('picked', el.querySelector('input').checked);
+  });
+}
+
+function showCleanProgress(text, indeterminate) {
+  const box = $('cleanProgress');
+  box.hidden = false;
+  box.classList.toggle('indeterminate', !!indeterminate);
+  $('cleanBar').style.width = indeterminate ? '' : '0%';
+  $('cleanProgressText').textContent = text;
+}
+
+function updateCleanProgress(p) {
+  const box = $('cleanProgress');
+  if (box.hidden) return;
+  if (box.classList.contains('indeterminate')) box.classList.remove('indeterminate');
+  const pct = p.total ? Math.round((p.done / p.total) * 100) : 0;
+  $('cleanBar').style.width = pct + '%';
+  $('cleanProgressText').textContent = `正在扫描 ${pct}% · ${p.label}`;
+}
+
+function hideCleanProgress() {
+  $('cleanProgress').hidden = true;
+  $('cleanProgress').classList.remove('indeterminate');
+}
+
+async function loadClean() {
+  state.cleanBusy = true;
+  showCleanProgress('正在扫描磁盘…', true);
+  renderCleanLoading();
+  $('btnCleanRescan').disabled = true;
+  try {
+    const res = await window.api.cleanScan();
+    if (res && res.error) {
+      $('cleanMeta').textContent = '扫描失败：' + (res.detail || res.error);
+      $('cleanList').innerHTML = '<div class="empty-tip">扫描失败，请重试</div>';
+      $('cleanTotalSize').textContent = '--';
+      return;
+    }
+    $('cleanBar').style.width = '100%';
+    state.clean = res;
+    renderClean();
+  } catch (e) {
+    toast('扫描异常：' + e.message, 'err');
+  } finally {
+    state.cleanBusy = false;
+    $('btnCleanRescan').disabled = false;
+    setTimeout(hideCleanProgress, 260);
+    updateCleanFooter();
+  }
+}
+
+async function doClean() {
+  const sel = selectedCleanItems();
+  if (!sel.length || state.cleanBusy) return;
+
+  // 会改动系统状态的项，无论总开关如何都要确认一次
+  const RISKY = ['winsxs', 'drivers', 'restorepoints', 'windows-old', 'hiberfil', 'user-profiles'];
+  const risky = sel.filter(s => RISKY.includes(s.id));
+  if (risky.length) {
+    const names = risky.map(s => {
+      const el = document.querySelector(`#cleanList .clean-item[data-id="${s.id}"]`);
+      return el ? el.querySelector('.ci-name').textContent.replace('谨慎', '') : s.id;
+    });
+    const okRisk = window.confirm(
+      `以下项目会修改或关闭系统功能，执行后无法自动恢复：\n\n· ${names.join('\n· ')}\n\n确定继续？`
+    );
+    if (!okRisk) return;
+  }
+
+  if (state.settings.confirmClean) {
+    const names = sel.map(s => {
+      const el = document.querySelector(`#cleanList .clean-item[data-id="${s.id}"]`);
+      return el ? el.querySelector('.ci-name').textContent.replace('谨慎', '') : s.id;
+    });
+    const ok = window.confirm(`即将清理以下项目，此操作不可撤销：\n\n· ${names.join('\n· ')}\n\n确定继续？`);
+    if (!ok) return;
+  }
+
+  state.cleanBusy = true;
+  $('btnClean').disabled = true;
+  $('btnClean').textContent = '清理中…';
+  $('cleanMeta').textContent = '正在清理，请稍候…';
+  showCleanProgress('正在清理所选项目…', true);
+
+  try {
+    const res = await window.api.clean(sel.map(s => s.id));
+    if (res.error) {
+      toast(explainError(res), 'err');
+    } else {
+      const freed = res.freedBytes || 0;
+      toast(`清理完成，释放 ${fmtSize(freed)}`, 'ok');
+      await loadClean();
+    }
+  } catch (e) {
+    toast('清理异常：' + e.message, 'err');
+  } finally {
+    state.cleanBusy = false;
+    $('btnClean').textContent = '立即清理';
+    hideCleanProgress();
+    updateCleanFooter();
+  }
+}
+
+/* ---------------- 设置 ---------------- */
+function renderSettings() {
+  $('setAutoScan').checked = !!state.settings.autoScan;
+  $('setShowAdvanced').checked = !!state.settings.showAdvanced;
+  $('setConfirmClean').checked = !!state.settings.confirmClean;
+  $('setCloseToTray').checked = state.settings.closeToTray !== false;
+}
+
+async function loadSettings() {
+  try {
+    // 并行取设置，避免串行等待拖慢启动
+    const [s, au] = await Promise.all([window.api.getSettings(), window.api.getAutostart()]);
+    if (s) state.settings = Object.assign(state.settings, s);
+    $('setAutostart').checked = !!au;
+    try { $('setClassicMenu').checked = !!(await window.api.getClassicMenu()); } catch (e) {}
+    loadLdState();
+  } catch (e) { /* ignore */ }
+  renderSettings();
+}
+
+let secLoaded = false;
+
+async function loadSec(force) {
+  const box = $('secBody');
+  if (!box) return;
+  if (secLoaded && !force) return;
+  box.innerHTML = '<div class="empty-tip">正在读取防护状态…</div>';
+  try {
+    const d = await window.api.secScan();
+    renderSec(d);
+    secLoaded = true;
+  } catch (e) {
+    box.innerHTML = '<div class="empty-tip">读取失败</div>';
+  }
+}
+
+function renderSec(d) {
+  const box = $('secBody');
+  if (!d || d.error) { box.innerHTML = '<div class="empty-tip">读取失败</div>'; return; }
+
+  const dlp = d.dlp || {};
+  const def = d.defender || {};
+  const dlpOn = !!dlp.driverLoaded;
+  const defOn = !!def.realtime;
+  const svc = (dlp.services || []).map(s => s.state === 'Running' ? '运行中' : s.state).join(' / ') || '未安装';
+  const mb = Math.round((dlp.memoryBytes || 0) / 1048576);
+
+  let html = '<div class="sec-cards">';
+
+  html += '<div class="sec-card">';
+  html += '<div class="sec-card-title"><span class="sec-dot ' + (dlpOn ? 'on' : 'off') + '"></span>绿盾 DLP</div>';
+  html += '<div class="sec-line"><span>服务</span><b>' + svc + '</b></div>';
+  html += '<div class="sec-line"><span>用户进程</span><b>' + (dlp.processes || 0) + ' 个 · ' + mb + ' MB</b></div>';
+  html += '<div class="sec-line"><span>加密驱动</span><b>' + (dlpOn ? '已加载 · ' + (dlp.driverVolumes || 0) + ' 个卷' : '未加载') + '</b></div>';
+  html += '<div class="sec-note">该驱动负责密文的透明加解密，是所有文件 I/O 的必经之路。开关在下方「系统防护」中；停用后加密文档会立即无法打开，请先保存工作。</div>';
+  html += '</div>';
+
+  html += '<div class="sec-card">';
+  html += '<div class="sec-card-title"><span class="sec-dot ' + (defOn ? 'on' : 'off') + '"></span>Windows Defender</div>';
+  html += '<div class="sec-line"><span>服务</span><b>' + (def.service || '未知') + '</b></div>';
+  html += '<div class="sec-line"><span>实时保护</span><b>' + (defOn ? '已开启' : '已关闭') + '</b></div>';
+  html += '<div class="sec-line"><span>文件过滤</span><b>' + (def.filterLoaded ? '已加载' : '未加载') + '</b></div>';
+  html += '<div class="sec-line"><span>病毒库</span><b>' + (def.signature || '未知') + '</b></div>';
+  html += '<div class="sec-note">卸载 360 后由它接管实时防护，替换了原先的 4 层 360 过滤驱动。</div>';
+  html += '</div>';
+
+  html += '</div>';
+
+  const fs = d.filters || [];
+  if (fs.length) {
+    html += '<div class="fs-list"><div class="fs-title">过滤驱动栈</div>';
+    fs.forEach(f => {
+      const cls = f.running ? 'on' : 'off';
+      html += '<div class="fs-row">'
+        + '<span class="fs-name"><span class="sec-dot ' + cls + '"></span>' + f.name + '</span>'
+        + '<span class="fs-vendor">' + f.vendor + '</span>'
+        + '<span class="fs-note">' + (f.note || '') + '</span>'
+        + '</div>';
+    });
+    html += '</div>';
+  }
+
+  box.innerHTML = html;
+}
+
+let coreVersionCache = null;
+async function loadCoreVersion() {
+  if (coreVersionCache) { $('aboutCore').textContent = coreVersionCache; return; }
+  try {
+    const v = await window.api.coreVersion();
+    coreVersionCache = v || '未知';
+  } catch (e) {
+    coreVersionCache = '未知';
+  }
+  $('aboutCore').textContent = coreVersionCache;
+
+  try {
+    const info = await window.api.buildInfo();
+    if (info) {
+      $('aboutBuild').textContent = info.built || '—';
+      $('aboutBuildId').textContent = info.buildId || '—';
+      if (info.version) $('aboutVer').textContent = info.version;
+    }
+  } catch (e) { /* 忽略 */ }
+}
+
+async function saveSetting(key, value) {
+  state.settings[key] = value;
+  try {
+    await window.api.setSettings(state.settings);
+    return true;
+  } catch (e) {
+    toast('保存设置失败：' + e.message, 'err');
+    return false;
+  }
+}
+
+/* ---------------- 启动 ---------------- */
+function bindEvents() {
+  document.querySelectorAll('.nav-item').forEach(btn => {
+    btn.addEventListener('click', () => switchView(btn.dataset.view));
+  });
+
+  // 网络
+  $('btnRescan').addEventListener('click', scanNet);
+  $('btnFixAll').addEventListener('click', fixAll);
+  $('btnHosts').addEventListener('click', () => window.api.openHosts());
+  $('btnProxy').addEventListener('click', () => window.api.openProxySettings());
+
+  // 清理
+  $('btnCleanRescan').addEventListener('click', loadClean);
+  $('btnClean').addEventListener('click', doClean);
+  window.api.onCleanProgress(updateCleanProgress);
+  $('chkAll').addEventListener('change', (e) => {
+    document.querySelectorAll('#cleanList input[type="checkbox"]').forEach(cb => { cb.checked = e.target.checked; });
+    updateCleanFooter();
+  });
+
+  // 设置
+  $('setAutostart').addEventListener('change', async (e) => {
+    try {
+      await window.api.setAutostart(e.target.checked);
+      toast(e.target.checked ? '已开启开机自动启动' : '已关闭开机自动启动', 'ok');
+    } catch (err) {
+      toast('设置失败：' + err.message, 'err');
+      e.target.checked = !e.target.checked;
+    }
+  });
+  $('setAutoScan').addEventListener('change', (e) => saveSetting('autoScan', e.target.checked));
+  $('setShowAdvanced').addEventListener('change', (e) => {
+    saveSetting('showAdvanced', e.target.checked).then(() => renderClean());
+  });
+  $('setConfirmClean').addEventListener('change', (e) => saveSetting('confirmClean', e.target.checked));
+
+  // 蓝屏
+  $('btnBsodScan').addEventListener('click', loadBsod);
+  $('btnAuditScan').addEventListener('click', loadAudit);
+
+  // 系统（进程 / 服务）
+  document.querySelectorAll('.sys-tab').forEach(t => t.addEventListener('click', () => switchSysTab(t.dataset.tab)));
+  $('sysSearch').addEventListener('input', () => { sysState.query = $('sysSearch').value.trim(); renderSys(); });
+  $('sysFilter').addEventListener('change', () => { sysState.filter = $('sysFilter').value; renderSys(); });
+  $('btnSysRefresh').addEventListener('click', () => loadSys(true));
+  document.querySelectorAll('.sys-thead span.sortable').forEach(sp => sp.addEventListener('click', () => sortSys(sp.dataset.sort)));
+  $('btnHarden').addEventListener('click', runHarden);
+  $('btnBsodQuick').addEventListener('click', () => runBsodFix('quick'));
+  $('btnBsodSfc').addEventListener('click', () => runBsodFix('sfc'));
+  $('btnBsodChk').addEventListener('click', () => runBsodFix('chkdsk'));
+  $('btnBsodFast').addEventListener('click', () => runBsodFix('faststartup'));
+
+  // 绿盾
+  $('setLd').addEventListener('change', (e) => toggleLd(e.target.checked));
+  $('btnResetWindow').addEventListener('click', async () => {
+    const r = await window.api.resetWindowBounds();
+    toast(r && r.ok ? '窗口已重置为 960 × 640' : '重置失败', r && r.ok ? 'ok' : 'err');
+  });
+
+  // 网络管理
+  $('btnPublicIp').addEventListener('click', queryPublicIp);
+  $('btnLanFast').addEventListener('click', () => scanLan(false));
+  $('btnLanDeep').addEventListener('click', () => scanLan(true));
+  $('btnSpeedDown').addEventListener('click', () => runSpeed(false));
+  $('btnSpeedBoth').addEventListener('click', () => runSpeed(true));
+  $('btnPorts').addEventListener('click', loadPorts);
+  $('btnWifi').addEventListener('click', loadWifi);
+  window.api.onDevicesUpdated(() => { if (state.view === 'nm') loadNetInfo(); });
+  $('btnPortScan').addEventListener('click', doPortScan);
+  $('btnConns').addEventListener('click', loadConns);
+  $('btnLanExport').addEventListener('click', exportDevices);
+  $('btnLanUpload').addEventListener('click', uploadDevices);
+  $('lanInterval').addEventListener('change', async (e) => {
+    await window.api.setSettings({ netScanInterval: Number(e.target.value) });
+    toast(Number(e.target.value) ? '已开启定时巡检' : '已关闭定时巡检', 'ok');
+  });
+
+  // 大文件
+  $('btnBigScan').addEventListener('click', scanBig);
+  window.api.onBigProgress((p) => {
+    if (p && p.label) $('bigText').textContent = p.label;
+  });
+
+  // 系统防护
+  $('btnSecRescan').addEventListener('click', () => loadSec(true));
+
+  // 托盘 / 关于
+  $('setCloseToTray').addEventListener('change', (e) => saveSetting('closeToTray', e.target.checked));
+  $('btnOpenLogs').addEventListener('click', () => window.api.openLogs());
+  $('btnResetSettings').addEventListener('click', async () => {
+    if (!window.confirm('恢复默认设置？开机自启状态不受影响。')) return;
+    const defaults = { autoScan: true, showAdvanced: true, confirmClean: false, closeToTray: true };
+    await window.api.setSettings(defaults);
+    state.settings = Object.assign(state.settings, defaults);
+    renderSettings();
+    renderClean();
+    toast('已恢复默认设置', 'ok');
+  });
+
+  // 资源管理器集成
+  $('setClassicMenu').addEventListener('change', async (e) => {
+    const want = e.target.checked;
+    const now = await window.api.setClassicMenu(want);
+    e.target.checked = !!now;
+    toast(now !== want
+      ? '设置未生效，可能被系统策略拦截'
+      : (want ? '已切换到经典右键菜单，重启资源管理器后生效' : '已恢复 Windows 11 默认菜单，重启资源管理器后生效'),
+      now === want ? 'ok' : 'err');
+  });
+
+  $('btnRestartExplorer').addEventListener('click', async () => {
+    if (!window.confirm('将关闭所有资源管理器窗口并重新启动，继续？')) return;
+    toast('正在重启资源管理器…');
+    await window.api.restartExplorer();
+    setTimeout(() => toast('资源管理器已重启', 'ok'), 1500);
+  });
+
+  // 托盘菜单切换视图
+  window.api.onSwitchView((v) => { if (v) switchView(v); });
+
+  // 快捷键：Ctrl+1/2/3 切换模块，F5 重新检测
+  document.addEventListener('keydown', (e) => {
+    const map = { '1': 'network', '2': 'clean', '3': 'settings' };
+    if (e.ctrlKey && map[e.key]) { e.preventDefault(); switchView(map[e.key]); return; }
+    if (e.key === 'F5') {
+      e.preventDefault();
+      if (state.view === 'network') scanNet();
+      else if (state.view === 'clean') loadClean();
+    }
+  });
+}
+
+async function boot() {
+  bindEvents();
+  initWindowDrag();
+  await loadSettings();
+
+  const hash = (location.hash || '').replace('#', '');
+  const startView = ['network', 'nm', 'clean', 'big', 'bsod', 'audit', 'sys', 'settings'].includes(hash) ? hash : 'network';
+  switchView(startView);
+
+  if (state.settings.autoScan) {
+    scanNet();
+  } else {
+    $('verdict').textContent = '就绪';
+    $('verdict').className = 'verdict';
+    $('verdictSub').textContent = '点击「重新检测」开始诊断';
+    $('btnFixAll').disabled = true;
+  }
+}
+
+document.addEventListener('DOMContentLoaded', boot);
+
+
+/* ---------------- 窗口拖动：按住内容区任意位置都能移动窗口 ---------------- */
+// 为什么不用 -webkit-app-region: drag 铺满内容区：实测嵌套 drag 会让卡片里的
+// 按钮命中 HTCAPTION，点击被当成"拖动窗口"而失效。这里改成主进程跟随光标移窗，
+// 交互（点击 / 输入 / 下拉 / 滚动 / hover）完全不受影响。
+function initWindowDrag() {
+  const NO_DRAG = [
+    'button', 'input', 'select', 'textarea', 'option', 'a', 'label',
+    '.switch', '.check-all', '.chip', '.sys-tab', '.sys-thead span.sortable'
+  ].join(',');
+  let dragging = false;
+
+  const start = (e) => {
+    if (e.button !== 0 || dragging) return;
+    const t = e.target;
+    if (t && t.closest && t.closest(NO_DRAG)) return;
+    dragging = true;
+    window.api.startDrag();
+  };
+  const end = () => {
+    if (!dragging) return;
+    dragging = false;
+    window.api.endDrag();
+  };
+
+  document.addEventListener('mousedown', start, true);
+  document.addEventListener('mouseup', end, true);
+  window.addEventListener('blur', end);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) end(); });
+}
+/* ---------------- 大文件 ---------------- */
+let bigInited = false;
+let bigBusy = false;
+
+async function initBigView() {
+  if (bigInited) return;
+  bigInited = true;
+  try {
+    const drives = await window.api.listDrives();
+    const sel = $('bigDrive');
+    sel.innerHTML = '';
+    (drives.length ? drives : ['C:']).forEach(d => {
+      const o = document.createElement('option');
+      o.value = d;
+      o.textContent = d;
+      sel.appendChild(o);
+    });
+  } catch (e) { /* ignore */ }
+}
+
+function renderBigRows(items, aborted, scanned) {
+  const box = $('bigList');
+  box.innerHTML = '';
+  if (!items || !items.length) {
+    box.innerHTML = '<div class="empty-tip">没有找到符合条件的文件</div>';
+    return;
+  }
+  items.forEach(it => {
+    const row = document.createElement('div');
+    row.className = 'big-row';
+
+    const size = document.createElement('div');
+    size.className = 'big-size';
+    size.textContent = fmtSize(it.bytes);
+
+    const path = document.createElement('div');
+    path.className = 'big-path';
+    path.textContent = it.path;
+    path.title = it.path;
+
+    const date = document.createElement('div');
+    date.className = 'big-date';
+    date.textContent = it.date || '';
+
+    const btn = document.createElement('button');
+    btn.className = 'btn ghost big-open';
+    btn.textContent = '打开位置';
+    btn.addEventListener('click', () => window.api.showInFolder(it.path));
+
+    row.append(size, path, date, btn);
+    box.appendChild(row);
+  });
+  if (aborted) {
+    const tip = document.createElement('div');
+    tip.className = 'empty-tip';
+    tip.textContent = `扫描达到时间上限（已扫描 ${scanned} 个文件），结果可能不完整`;
+    box.appendChild(tip);
+  }
+}
+
+async function scanBig() {
+  if (bigBusy) return;
+  bigBusy = true;
+  $('btnBigScan').disabled = true;
+  $('bigProgress').hidden = false;
+  $('bigProgress').classList.add('indeterminate');
+  $('bigText').textContent = '准备中…';
+  $('bigList').innerHTML = '<div class="empty-tip">正在扫描，C 盘约需 20–60 秒…</div>';
+
+  const minMB = Number($('bigThreshold').value);
+  const drive = $('bigDrive').value || 'C:';
+
+  try {
+    const res = await window.api.bigFiles({ minMB, drive });
+    if (!res || res.error) {
+      toast('扫描失败：' + ((res && res.detail) || '未知错误'), 'err');
+      $('bigList').innerHTML = '<div class="empty-tip">扫描失败</div>';
+      return;
+    }
+    $('bigText').textContent = `已扫描 ${res.scanned} 个文件，命中 ${res.items.length} 个`;
+    renderBigRows(res.items, res.aborted, res.scanned);
+  } catch (e) {
+    toast('扫描异常：' + e.message, 'err');
+  } finally {
+    bigBusy = false;
+    $('btnBigScan').disabled = false;
+    $('bigProgress').hidden = true;
+    $('bigProgress').classList.remove('indeterminate');
+  }
+}
+
+/* ---------------- 网络管理 ---------------- */
+let nmInited = false;
+
+async function initNmView() {
+  if (nmInited) return;
+  nmInited = true;
+  await loadNetInfo();
+  loadPorts();
+  initLanInterval();
+}
+
+async function loadNetInfo() {
+  try {
+    const d = await window.api.netInfo();
+    const list = (d && d.adapters) || [];
+    const main = list.find(a => a.gateway) || list[0] || {};
+    $('nmLocal').textContent = main.ip ? main.ip + ' / ' + main.mask : '—';
+    $('nmGateway').textContent = main.gateway || '—';
+    $('nmSpeed').textContent = main.speedMbps ? (main.speedMbps >= 1000 ? (main.speedMbps / 1000) + ' Gbps' : main.speedMbps + ' Mbps') : '—';
+    $('nmSub').textContent = main.ip
+      ? `本机 ${main.ip}，${main.name || ''}${main.dns ? '，DNS ' + main.dns : ''}`
+      : '未获取到网卡信息';
+  } catch (e) {
+    $('nmLocal').textContent = '读取失败';
+  }
+}
+
+async function queryPublicIp() {
+  const el = $('nmPublic');
+  el.textContent = '查询中…';
+  try {
+    const r = await window.api.publicIp();
+    el.textContent = r && r.ok ? r.ip : '查询失败';
+    if (!r || !r.ok) toast('公网 IP 查询失败，可能是代理或断网', 'err');
+  } catch (e) {
+    el.textContent = '查询失败';
+  }
+}
+
+async function scanLan(deep) {
+  const box = $('nmList');
+  box.innerHTML = `<div class="empty-tip">${deep ? '正在探测 254 个地址并解析名称，约需 5–10 秒…' : '正在读取 ARP 表并解析设备名（约 2–4 秒）…'}</div>`;
+  try {
+    const r = await window.api.lanScan({ deep });
+    if (!r || r.error) { box.innerHTML = '<div class="empty-tip">扫描失败</div>'; return; }
+    const items = (r.items || []).slice().sort((a, b) => {
+      const na = parseInt(a.ip.split('.').pop(), 10);
+      const nb = parseInt(b.ip.split('.').pop(), 10);
+      return na - nb;
+    });
+    $('nmSub').textContent = `${r.subnet} · 探测 ${r.probed} 个地址 · 发现 ${r.count} 台`;
+    if (!items.length) { box.innerHTML = '<div class="empty-tip">没有发现设备</div>'; return; }
+    box.innerHTML = '';
+    items.forEach(it => {
+      const row = document.createElement('div');
+      row.className = 'nm-dev';
+      row.style.gridTemplateColumns = '108px 128px 1fr 42px 46px 46px';
+      const alive = it.alive !== false;
+      row.innerHTML = `<span class="ip">${it.ip}</span>`
+        + `<span class="mac">${it.mac || '—'}</span>`
+        + `<span class="nm-name${it.name ? '' : ' unknown'}" title="${it.name || '该设备未响应名称查询（可能是手机 / 打印机，或关闭了名称解析的电脑）'}">${it.name || '未知设备'}</span>`
+        + `<span class="st ${alive ? 'on' : 'off'}">${alive ? '在线' : '离线'}</span>`;
+      if (it.alive !== false) {
+        const v = document.createElement('button');
+        v.className = 'chip tiny';
+        v.textContent = '体检';
+        v.addEventListener('click', () => runVulnScan(it.ip));
+        row.appendChild(v);
+      } else {
+        row.appendChild(document.createElement('span'));
+      }
+      if (it.mac) {
+        const btn = document.createElement('button');
+        btn.className = 'chip tiny';
+        btn.textContent = '唤醒';
+        btn.addEventListener('click', async () => {
+          const w = await window.api.wakeOnLan(it.mac);
+          toast(w && w.ok ? `已向 ${it.ip} 发送唤醒包` : '唤醒失败', w && w.ok ? 'ok' : 'err');
+        });
+        row.appendChild(btn);
+      } else {
+        row.appendChild(document.createElement('span'));
+      }
+      box.appendChild(row);
+    });
+  } catch (e) {
+    box.innerHTML = '<div class="empty-tip">扫描异常</div>';
+  }
+}
+
+async function runSpeed(withUpload) {
+  const el = $('nmSpeedResult');
+  el.textContent = withUpload ? '正在测下载与上传…' : '正在测下载（10 MB）…';
+  $('btnSpeedDown').disabled = true;
+  $('btnSpeedBoth').disabled = true;
+  try {
+    const r = await window.api.speedTest({ down: 10, up: withUpload ? 10 : 0 });
+    const parts = [];
+    if (r.latencyMs >= 0) parts.push(`延迟 ${r.latencyMs} ms`);
+    if (r.download) parts.push(`下载 ${r.download.ok ? r.download.mbps + ' Mbps' : '失败'}`);
+    if (r.upload) parts.push(`上传 ${r.upload.ok ? r.upload.mbps + ' Mbps' : '失败'}`);
+    el.textContent = parts.join(' · ') + '（经 Cloudflare 端点，受代理与出口带宽影响）';
+  } catch (e) {
+    el.textContent = '测速失败';
+  } finally {
+    $('btnSpeedDown').disabled = false;
+    $('btnSpeedBoth').disabled = false;
+  }
+}
+
+async function loadPorts() {
+  const box = $('nmPorts');
+  try {
+    const r = await window.api.netPorts();
+    const tcp = (r && r.tcp) || [];
+    if (!tcp.length) { box.innerHTML = '<div class="empty-tip">没有监听端口</div>'; return; }
+    const uniq = [];
+    const seen = new Set();
+    tcp.sort((a, b) => a.port - b.port).forEach(x => {
+      const k = x.port + '|' + x.pid;
+      if (!seen.has(k)) { seen.add(k); uniq.push(x); }
+    });
+    box.innerHTML = uniq.slice(0, 30).map(x => `<div class="nm-dev" style="grid-template-columns:70px 1fr"><span class="ip">${x.port}</span><span class="st off">PID ${x.pid}</span></div>`).join('');
+  } catch (e) {
+    box.innerHTML = '<div class="empty-tip">读取失败</div>';
+  }
+}
+
+async function loadWifi() {
+  const el = $('nmWifi');
+  el.textContent = '读取中…';
+  try {
+    const r = await window.api.netWifi();
+    if (!r || !r.ok) { el.textContent = '未检测到无线网卡'; return; }
+    const list = r.interfaces || [];
+    if (!list.length) { el.textContent = '当前没有已连接的 Wi-Fi'; return; }
+    el.textContent = list.map(i => `${i.ssid} · 信号 ${i.signal}% · ${i.rxMbps}/${i.txMbps} Mbps`).join('；');
+  } catch (e) {
+    el.textContent = '读取失败';
+  }
+}
+/* ---------------- 绿盾驱动开关 ---------------- */
+async function loadLdState() {
+  try {
+    const s = await window.api.ldStatus();
+    const on = !!(s && s.enabled);
+    $('setLd').checked = on;
+    $('setLd').dataset.busy = '0';
+  } catch (e) { /* ignore */ }
+}
+
+async function toggleLd(on) {
+  const msg = on
+    ? '将重新加载 LdMFilter 加密驱动并启动 5 个服务，继续？'
+    : '关闭后加密文件将无法打开，正在编辑的文件可能丢失。\n确认要停止绿盾驱动吗？';
+  if (!window.confirm(msg)) { $('setLd').checked = !on; return; }
+  if (!on && !window.confirm('这是一个高风险操作，再确认一次：立即停止绿盾？')) {
+    $('setLd').checked = true; return;
+  }
+  toast(on ? '正在启动绿盾…' : '正在停止绿盾…');
+  try {
+    const r = await window.api.ldCtl(on ? 'start' : 'stop');
+    if (r && r.error === 'UAC_CANCELLED') { $('setLd').checked = !on; toast('已取消（需要管理员权限）', 'err'); return; }
+    await loadLdState();
+    toast(on ? '绿盾已启动' : '绿盾已停止', 'ok');
+  } catch (e) {
+    $('setLd').checked = !on;
+    toast('操作失败：' + e.message, 'err');
+  }
+}
+/* ---------------- 蓝屏修复 ---------------- */
+async function loadBsod() {
+  try {
+    const d = await window.api.bsodScan();
+    $('bsCount').textContent = (d.dumpCount || 0) + ' 次';
+    $('bsDump').textContent = d.crashDumpEnabled === 0 ? '已关闭'
+      : d.crashDumpEnabled === 1 ? '完整转储' : d.crashDumpEnabled === 2 ? '内核转储' : '小内存转储';
+    $('bsReboot').textContent = d.autoReboot ? '已开启' : '已关闭';
+    $('bsPagefile').textContent = d.pagefileGB ? d.pagefileGB + ' GB' : '未检测到';
+
+    const box = $('bsChecks');
+    box.innerHTML = '';
+    (d.checks || []).forEach(c => {
+      const row = document.createElement('div');
+      row.className = 'nm-dev';
+      row.style.gridTemplateColumns = '120px 140px 1fr 52px 52px';
+      row.style.gridTemplateColumns = '1fr 84px';
+      const left = document.createElement('div');
+      left.innerHTML = `<div style="font-size:12px;color:#1b2c42;font-weight:600">${c.name}</div>`
+        + `<div style="font-size:10.5px;color:#93a3b8;margin-top:2px">${c.detail}</div>`;
+      const right = document.createElement('div');
+      right.style.textAlign = 'right';
+      if (c.fixable) {
+        const b = document.createElement('button');
+        b.className = 'chip tiny';
+        b.textContent = c.fixLabel || '修复';
+        b.addEventListener('click', () => runBsodFix(c.id));
+        right.appendChild(b);
+      } else {
+        const tag = document.createElement('span');
+        tag.className = 'st ' + (c.status === 'ok' ? 'on' : 'off');
+        tag.textContent = c.status === 'ok' ? '正常' : (c.status === 'err' ? '异常' : '提示');
+        right.appendChild(tag);
+      }
+      row.append(left, right);
+      box.appendChild(row);
+    });
+
+    const dl = $('bsDumps');
+    dl.innerHTML = '';
+    if (!d.dumps || !d.dumps.length) {
+      dl.innerHTML = '<div class="empty-tip">没有蓝屏记录</div>';
+    } else {
+      d.dumps.forEach(x => {
+        const row = document.createElement('div');
+        row.className = 'nm-dev';
+      row.style.gridTemplateColumns = '120px 140px 1fr 52px 52px';
+        row.style.gridTemplateColumns = '140px 170px 1fr';
+        row.innerHTML = `<span class="ip">${x.time}</span>`
+          + `<span class="mac">${x.codeStr || '未解析'}</span>`
+          + `<span class="st off" style="font-size:10.5px">${x.hint || ''}</span>`;
+        dl.appendChild(row);
+      });
+    }
+  } catch (e) {
+    $('bsChecks').innerHTML = '<div class="empty-tip">检测失败</div>';
+  }
+}
+
+const BSOD_TIPS = {
+  'enable-dump': '将启用小内存转储并开启蓝屏后自动重启，继续？',
+  'clear-dumps': '将删除所有蓝屏转储文件（无法恢复），继续？',
+  'quick': '将启用崩溃转储 + 自动重启，并关闭快速启动（下次关机为完全关机）。继续？',
+  'faststartup': '关闭快速启动后，下次关机将是完全关机（首次关机会稍慢）。继续？',
+  'sfc': '将扫描并修复系统文件，可能需要 5–15 分钟，期间请勿关闭窗口。继续？',
+  'chkdsk': '将以只读方式扫描文件系统，可能需要数分钟。继续？'
+};
+
+async function runBsodFix(id) {
+  const action = (id === 'dump-off') ? 'enable-dump' : (id === 'dumps-left') ? 'clear-dumps' : id;
+  if (!BSOD_TIPS[action]) return;
+  if (!window.confirm(BSOD_TIPS[action])) return;
+  const box = $('bsResult');
+  box.style.display = 'block';
+  box.textContent = action === 'sfc' || action === 'chkdsk'
+    ? '正在执行，可能需要 5–15 分钟，请不要关闭窗口…'
+    : '正在执行…';
+  toast('正在执行…');
+  try {
+    const r = await window.api.bsodFix(action);
+    if (r && r.error === 'UAC_CANCELLED') { toast('已取消（需要管理员权限）', 'err'); return; }
+    box.textContent = (r && r.message) || '已执行';
+    toast((r && r.message) || '已执行', r && r.ok ? 'ok' : 'err');
+    if (r && r.status) {
+      const d = r.status;
+      $('bsCount').textContent = (d.dumpCount || 0) + ' 次';
+    }
+    loadBsod();
+  } catch (e) { toast('执行失败：' + e.message, 'err'); }
+}
+async function doPortScan() {
+  const target = ($('scanTarget').value || '').trim();
+  if (!target) { toast('请先填写目标地址', 'err'); return; }
+  const box = $('scanResult');
+  box.innerHTML = '<div class="empty-tip">扫描中…</div>';
+  $('btnPortScan').disabled = true;
+  try {
+    const r = await window.api.portScan({ target, full: $('scanMode').value === 'full' });
+    if (!r || r.error) { box.innerHTML = '<div class="empty-tip">' + ((r && r.error) || '扫描失败') + '</div>'; return; }
+    const rows = (r.results || []).filter(x => x.open && x.open.length);
+    if (!rows.length) { box.innerHTML = '<div class="empty-tip">没有发现开放端口</div>'; return; }
+    box.innerHTML = '';
+    rows.forEach(h => {
+      const row = document.createElement('div');
+      row.className = 'nm-dev';
+      row.style.gridTemplateColumns = '120px 140px 1fr 52px 52px';
+      row.style.gridTemplateColumns = '120px 1fr';
+      row.innerHTML = `<span class="ip">${h.ip}</span><span class="st on" style="font-size:10.5px;word-break:break-all">${h.open.join(', ')}</span>`;
+      box.appendChild(row);
+    });
+  } catch (e) { box.innerHTML = '<div class="empty-tip">扫描异常</div>'; }
+  finally { $('btnPortScan').disabled = false; }
+}
+
+async function loadConns() {
+  const box = $('connResult');
+  box.innerHTML = '<div class="empty-tip">读取中…</div>';
+  try {
+    const r = await window.api.conns();
+    const items = (r && r.items) || [];
+    if (!items.length) { box.innerHTML = '<div class="empty-tip">没有活动连接</div>'; return; }
+    box.innerHTML = '';
+    items.slice(0, 40).forEach(x => {
+      const row = document.createElement('div');
+      row.className = 'nm-dev';
+      row.style.gridTemplateColumns = '120px 140px 1fr 52px 52px';
+      row.style.gridTemplateColumns = '1fr 110px';
+      row.innerHTML = `<span class="mac" style="font-size:10.5px">${x.local} → ${x.remote}</span>`
+        + `<span class="st off" style="font-size:10.5px">${x.proc || x.pid}</span>`;
+      box.appendChild(row);
+    });
+  } catch (e) { box.innerHTML = '<div class="empty-tip">读取失败</div>'; }
+}
+/* ---------------- 暴露面体检 ---------------- */
+async function runVulnScan(ip) {
+  const box = $('scanResult');
+  box.innerHTML = `<div class="empty-tip">正在体检 ${ip}…</div>`;
+  try {
+    const r = await window.api.vulnScan(ip);
+    if (!r || r.error) { box.innerHTML = '<div class="empty-tip">体检失败</div>'; return; }
+    box.innerHTML = '';
+    const head = document.createElement('div');
+    head.className = 'nm-dev';
+    head.style.gridTemplateColumns = '1fr auto';
+    head.innerHTML = `<span class="ip">${ip}</span><span class="st ${r.high ? 'off' : 'on'}" style="font-size:10.5px">高危 ${r.high} · 中危 ${r.medium} · 提示 ${r.info}</span>`;
+    box.appendChild(head);
+
+    if (!r.findings || !r.findings.length) {
+      const ok = document.createElement('div');
+      ok.className = 'empty-tip';
+      ok.textContent = '未发现明显的暴露面问题';
+      box.appendChild(ok);
+      return;
+    }
+    r.findings.forEach(f => {
+      const row = document.createElement('div');
+      row.className = 'nm-dev';
+      row.style.gridTemplateColumns = '1fr';
+      const color = f.severity === 'high' ? '#ef4444' : (f.severity === 'medium' ? '#f59e0b' : '#93a3b8');
+      row.innerHTML = `<div style="font-size:11.5px;font-weight:600;color:${color}">${f.title}</div>`
+        + `<div style="font-size:10.5px;color:#5b6b80;margin-top:2px">${f.detail}</div>`
+        + `<div style="font-size:10.5px;color:#93a3b8;margin-top:2px">建议：${f.advice}</div>`;
+      box.appendChild(row);
+    });
+  } catch (e) {
+    box.innerHTML = '<div class="empty-tip">体检异常</div>';
+  }
+}
+
+/* ---------------- 设备清单：导出 / 同步 / 定时 ---------------- */
+async function exportDevices() {
+  try {
+    const r = await window.api.deviceExport('csv');
+    if (r && r.ok) toast(`已导出 ${r.count} 台设备`, 'ok');
+    else if (r && !r.cancelled) toast('导出失败', 'err');
+  } catch (e) { toast('导出失败：' + e.message, 'err'); }
+}
+
+async function uploadDevices() {
+  const url = window.prompt('WebDAV / HTTP PUT 地址（例如 https://dav.jianguoyun.com/dav/devices.json）');
+  if (!url) return;
+  const user = window.prompt('用户名（没有就留空）') || '';
+  const pass = user ? (window.prompt('密码/应用密码') || '') : '';
+  toast('正在上传…');
+  try {
+    const r = await window.api.deviceUpload({ url, user, pass });
+    toast(r && r.ok ? '已同步到云端' : ('同步失败：' + ((r && r.error) || '未知错误')), r && r.ok ? 'ok' : 'err');
+  } catch (e) { toast('同步失败：' + e.message, 'err'); }
+}
+
+async function initLanInterval() {
+  try {
+    const s = await window.api.getSettings();
+    const v = String((s && s.netScanInterval) || 0);
+    const sel = $('lanInterval');
+    if ([...sel.options].some(o => o.value === v)) sel.value = v;
+  } catch (e) {}
+}
+/* ---------------- 安全检查清单 ---------------- */
+async function loadAudit() {
+  try {
+    const [d, s] = await Promise.all([window.api.secAudit(), window.api.getSettings()]);
+    const manual = (s && s.secauditManual) || {};
+    const items = (d && d.items) || [];
+    const autos = items.filter(x => !x.manual);
+    const manuels = items.filter(x => x.manual);
+    const doneManual = manuels.filter(x => manual[x.id]).length;
+    const todo = autos.filter(x => x.status !== 'ok').length;
+
+    $('auScore').textContent = (d.score || 0) + ' 分';
+    $('auAuto').textContent = (d.autoOk || 0) + ' / ' + (d.autoTotal || 0) + ' 通过';
+    $('auTodo').textContent = todo + ' 项';
+    $('auManual').textContent = doneManual + ' / ' + manuels.length;
+
+    const box = $('auList');
+    box.innerHTML = '';
+    autos.forEach(x => {
+      const row = document.createElement('div');
+      row.className = 'nm-dev';
+      row.style.gridTemplateColumns = '1fr 64px';
+      const color = x.status === 'ok' ? '#0d8a5f' : (x.status === 'err' ? '#ef4444' : (x.status === 'warn' ? '#f59e0b' : '#93a3b8'));
+      row.innerHTML = `<div><div style="font-size:12px;font-weight:600;color:#1b2c42">${x.name}</div>`
+        + `<div style="font-size:10.5px;color:#5b6b80;margin-top:2px">${x.detail}</div>`
+        + `<div style="font-size:10.5px;color:#93a3b8;margin-top:2px">建议：${x.advice}</div></div>`
+        + `<div style="text-align:right;font-size:10.5px;color:${color};font-weight:600">${x.status === 'ok' ? '正常' : (x.status === 'err' ? '风险' : (x.status === 'warn' ? '注意' : '提示'))}</div>`;
+      box.appendChild(row);
+    });
+
+    const mb = $('auManualList');
+    mb.innerHTML = '';
+    manuels.forEach(x => {
+      const row = document.createElement('div');
+      row.className = 'nm-dev';
+      row.style.gridTemplateColumns = '24px 1fr';
+      const chk = document.createElement('input');
+      chk.type = 'checkbox';
+      chk.checked = !!manual[x.id];
+      chk.addEventListener('change', async () => {
+        const cur = Object.assign({}, manual, { [x.id]: chk.checked });
+        manual[x.id] = chk.checked;
+        await window.api.setSettings({ secauditManual: cur });
+        loadAudit();
+      });
+      const info = document.createElement('div');
+      info.innerHTML = `<div style="font-size:12px;font-weight:600;color:#1b2c42">${x.name}</div>`
+        + `<div style="font-size:10.5px;color:#93a3b8;margin-top:2px">${x.advice}</div>`;
+      row.append(chk, info);
+      mb.appendChild(row);
+    });
+  } catch (e) {
+    $('auList').innerHTML = '<div class="empty-tip">检查失败</div>';
+  }
+}
+/* ---------------- 一键加固 ---------------- */
+async function runHarden() {
+  if (!window.confirm('将执行以下加固：\n\n1) 禁用 SMBv1（需重启）\n2) 停用 UPnP/SSDP 服务\n3) 防火墙阻断 TCP 445 入站（会影响本机文件共享）\n4) 密码最小长度设为 8 位\n\n继续？')) return;
+  toast('正在加固，请在 UAC 提示中允许…');
+  try {
+    const r = await window.api.harden('all');
+    if (r && r.error === 'UAC_CANCELLED') { toast('已取消（需要管理员权限）', 'err'); return; }
+    const lines = ((r && r.results) || []).map(x => (x.ok ? '✓ ' : '✗ ') + x.message);
+    const text = lines.join('\n') || ((r && r.message) || '加固已执行');
+    if (r && r.needsReboot) text.concat('\n\n部分项需重启后生效');
+    toast(r && r.ok ? '加固完成' : '部分失败', r && r.ok ? 'ok' : 'err');
+    window.alert(text + (r && r.needsReboot ? '\n\n注意：SMBv1 需重启后生效' : ''));
+    loadAudit();
+  } catch (e) { toast('加固失败：' + e.message, 'err'); }
+}
+/* ---------------- 系统（进程 / 服务） ---------------- */
+const sysState = {
+  tab: 'proc',
+  procs: [], svcs: [],
+  procLoaded: false, svcLoaded: false,
+  loading: false,
+  query: '',
+  filter: 'all',
+  sort: { key: 'memKB', dir: -1 },
+  svcSort: { key: 'state', dir: -1 }
+};
+
+const SVC_STATE_TEXT = {
+  running: '运行中', stopped: '已停止', 'start-pending': '启动中', 'stop-pending': '停止中',
+  paused: '已暂停', 'pause-pending': '暂停中', 'continue-pending': '恢复中', unknown: '未知'
+};
+const SVC_STATE_RANK = { running: 0, 'start-pending': 1, 'stop-pending': 2, paused: 3, stopped: 4, unknown: 5 };
+const SVC_START_TEXT = { auto: '自动', 'auto-delayed': '自动(延迟)', demand: '手动', disabled: '禁用', boot: '引导', system: '系统', unknown: '未知' };
+const SVC_STOP_WARN = {
+  Dnscache: '停止后域名解析会失败，网页可能打不开。',
+  Dhcp: '停止后本机可能拿不到 IP 地址。',
+  LanmanWorkstation: '停止后无法访问共享文件夹。',
+  LanmanServer: '停止后别人无法访问本机共享。',
+  WinHttpAutoProxySvc: '停止后依赖系统代理的程序会断网。',
+  Spooler: '停止后无法打印。',
+  Audiosrv: '停止后没有声音。'
+};
+
+function initSysView() {
+  document.querySelectorAll('.sys-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === sysState.tab));
+  renderSys();
+  if (sysState.tab === 'proc' ? !sysState.procLoaded : !sysState.svcLoaded) loadSys(false);
+}
+
+function switchSysTab(tab) {
+  if (sysState.tab === tab) return;
+  sysState.tab = tab;
+  sysState.filter = 'all';
+  sysState.query = '';
+  $('sysSearch').value = '';
+  const f = $('sysFilter');
+  f.innerHTML = tab === 'proc'
+    ? '<option value="all">全部</option><option value="user">用户进程</option><option value="system">系统进程</option>'
+    : '<option value="all">全部</option><option value="running">运行中</option><option value="stopped">已停止</option><option value="driver">驱动</option>';
+  f.value = 'all';
+  $('sysSearch').placeholder = tab === 'proc' ? '搜索名称 / PID / 路径' : '搜索显示名 / 服务名';
+  document.querySelectorAll('.sys-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  renderSys();
+  if (tab === 'proc' ? !sysState.procLoaded : !sysState.svcLoaded) loadSys(false);
+}
+
+async function loadSys(force) {
+  if (sysState.loading) return;
+  sysState.loading = true;
+  $('sysBusy').hidden = false;
+  $('btnSysRefresh').disabled = true;
+  try {
+    if (sysState.tab === 'proc') {
+      const r = await window.api.procList();
+      if (!r || r.error) {
+        toast('读取进程失败：' + ((r && (r.detail || r.error)) || '未知错误'), 'err');
+        if (!sysState.procs.length) $('procRows').innerHTML = '<div class="empty-tip">读取失败，请重试</div>';
+        return;
+      }
+      sysState.procs = r.items || [];
+      sysState.procLoaded = true;
+    } else {
+      const r = await window.api.svcList();
+      if (!r || r.error) {
+        toast('读取服务失败：' + ((r && (r.detail || r.error)) || '未知错误'), 'err');
+        if (!sysState.svcs.length) $('svcRows').innerHTML = '<div class="empty-tip">读取失败，请重试</div>';
+        return;
+      }
+      sysState.svcs = r.items || [];
+      sysState.svcLoaded = true;
+    }
+    renderSys();
+  } catch (e) {
+    toast('读取失败：' + e.message, 'err');
+  } finally {
+    sysState.loading = false;
+    $('sysBusy').hidden = true;
+    $('btnSysRefresh').disabled = false;
+  }
+}
+
+function renderSys() {
+  const isProc = sysState.tab === 'proc';
+  $('procTable').hidden = !isProc;
+  $('svcTable').hidden = isProc;
+  if (isProc) renderProcs(); else renderSvcs();
+}
+
+function sortSys(key) {
+  const st = sysState.tab === 'proc' ? sysState.sort : sysState.svcSort;
+  if (st.key === key) st.dir = -st.dir;
+  else {
+    st.key = key;
+    st.dir = (key === 'memKB' || key === 'cpu' || key === 'pid') ? -1 : 1;
+  }
+  document.querySelectorAll('.sys-thead span.sortable').forEach(sp => sp.classList.toggle('sorted', sp.dataset.sort === st.key));
+  renderSys();
+}
+
+function renderProcs() {
+  const q = sysState.query.toLowerCase();
+  const f = sysState.filter;
+  let rows = sysState.procs.filter(p => {
+    if (f === 'user' && p.session === 0) return false;
+    if (f === 'system' && p.session !== 0) return false;
+    if (!q) return true;
+    const hay = (p.name + ' ' + p.pid + ' ' + (p.path || '') + ' ' + (p.user || '')).toLowerCase();
+    return hay.indexOf(q) >= 0;
+  });
+
+  const { key, dir } = sysState.sort;
+  rows.sort((a, b) => {
+    const va = a[key], vb = b[key];
+    if (typeof va === 'number' && typeof vb === 'number') return (va - vb) * dir;
+    return String(va || '').localeCompare(String(vb || '')) * dir;
+  });
+
+  $('procCount').textContent = sysState.procs.length;
+  const hint = $('sysHint');
+  if (hint.lastChild && hint.lastChild.nodeType === 3) {
+    hint.lastChild.textContent = ` 共 ${sysState.procs.length} 个进程；结束进程属于高危操作，请先确认没有未保存的数据`;
+  }
+
+  const box = $('procRows');
+  box.innerHTML = '';
+  if (!rows.length) {
+    box.innerHTML = '<div class="empty-tip">' + (sysState.procLoaded ? '没有匹配的进程' : '加载中…') + '</div>';
+    return;
+  }
+  const frag = document.createDocumentFragment();
+  const limit = Math.min(rows.length, 800);
+  for (let i = 0; i < limit; i++) frag.appendChild(procRowEl(rows[i]));
+  box.appendChild(frag);
+  if (rows.length > limit) {
+    const more = document.createElement('div');
+    more.className = 'empty-tip';
+    more.style.height = '44px';
+    more.textContent = `仅显示前 ${limit} 项，请用搜索缩小范围`;
+    box.appendChild(more);
+  }
+}
+
+function procRowEl(p) {
+  const row = document.createElement('div');
+  row.className = 'sys-row proc';
+
+  const name = document.createElement('div');
+  name.className = 'cell name';
+  name.textContent = p.name || ('PID ' + p.pid);
+  name.title = (p.path || p.name || '') + (p.start ? '\n启动于 ' + p.start : '');
+  row.appendChild(name);
+
+  const pid = document.createElement('div');
+  pid.className = 'cell muted';
+  pid.textContent = p.pid;
+  row.appendChild(pid);
+
+  const user = document.createElement('div');
+  user.className = 'cell muted';
+  user.textContent = (p.user || '—').replace(/^[^\\]+\\/, '');
+  user.title = p.user || '';
+  row.appendChild(user);
+
+  const mem = document.createElement('div');
+  mem.className = 'cell muted';
+  mem.textContent = fmtSize((p.memKB || 0) * 1024);
+  row.appendChild(mem);
+
+  const cpu = document.createElement('div');
+  cpu.className = 'cell muted';
+  cpu.textContent = (p.cpu ? p.cpu.toFixed(1) : '0') + '%';
+  row.appendChild(cpu);
+
+  const path = document.createElement('div');
+  path.className = 'cell path';
+  path.textContent = p.path || '—';
+  path.title = p.path || (p.denied ? '需要管理员权限才能读取路径' : '');
+  row.appendChild(path);
+
+  const act = document.createElement('div');
+  act.className = 'cell act';
+  const btn = document.createElement('button');
+  btn.className = 'btn ghost tiny danger';
+  btn.textContent = '结束';
+  btn.disabled = !!(p.protected || p.pid <= 4);
+  if (p.protected) btn.title = '系统关键进程，已禁止结束';
+  else if (p.denied) btn.title = '普通权限下读不到该进程的路径，结束时会自动请求管理员权限';
+  btn.addEventListener('click', () => killProc(p));
+  act.appendChild(btn);
+  row.appendChild(act);
+
+  return row;
+}
+
+async function killProc(p) {
+  if (p.protected || p.pid <= 4) { toast('该进程受系统保护，已拒绝', 'err'); return; }
+  if (!window.confirm(`结束进程「${p.name}」（PID ${p.pid}）？\n\n未保存的数据会丢失；系统关键进程会被后端拒绝。`)) return;
+  try {
+    const r = await window.api.procKill(p.pid);
+    if (r && r.ok) toast(`已结束 ${r.name || p.name}`, 'ok');
+    else if (r && r.error === 'UAC_CANCELLED') toast('已取消（需要管理员权限）', 'err');
+    else toast('结束失败：' + ((r && (r.detail || r.error)) || '未知错误'), 'err');
+  } catch (e) {
+    toast('结束失败：' + e.message, 'err');
+  }
+  loadSys(true);
+}
+
+function renderSvcs() {
+  const q = sysState.query.toLowerCase();
+  const f = sysState.filter;
+  let rows = sysState.svcs.filter(s => {
+    if (f === 'running' && s.state !== 'running') return false;
+    if (f === 'stopped' && s.state !== 'stopped') return false;
+    if (f === 'driver' && s.type !== 'kernel-driver' && s.type !== 'fs-driver') return false;
+    if (!q) return true;
+    return (s.display + ' ' + s.name + ' ' + (s.desc || '')).toLowerCase().indexOf(q) >= 0;
+  });
+
+  const { key, dir } = sysState.svcSort;
+  rows.sort((a, b) => {
+    if (key === 'state') return ((SVC_STATE_RANK[a.state] || 9) - (SVC_STATE_RANK[b.state] || 9)) * dir;
+    if (key === 'pid') return ((a.pid || 0) - (b.pid || 0)) * dir;
+    return String(a[key] || '').localeCompare(String(b[key] || '')) * dir;
+  });
+
+  $('svcCount').textContent = sysState.svcs.length;
+  const hint = $('sysHint');
+  if (hint.lastChild && hint.lastChild.nodeType === 3) {
+    hint.lastChild.textContent = ` 共 ${sysState.svcs.length} 个服务（含驱动）；改动启动类型会影响开机行为`;
+  }
+
+  const box = $('svcRows');
+  box.innerHTML = '';
+  if (!rows.length) {
+    box.innerHTML = '<div class="empty-tip">' + (sysState.svcLoaded ? '没有匹配的服务' : '加载中…') + '</div>';
+    return;
+  }
+  const frag = document.createDocumentFragment();
+  const limit = Math.min(rows.length, 800);
+  for (let i = 0; i < limit; i++) frag.appendChild(svcRowEl(rows[i]));
+  box.appendChild(frag);
+  if (rows.length > limit) {
+    const more = document.createElement('div');
+    more.className = 'empty-tip';
+    more.style.height = '44px';
+    more.textContent = `仅显示前 ${limit} 项，请用搜索缩小范围`;
+    box.appendChild(more);
+  }
+}
+
+function svcRowEl(s) {
+  const row = document.createElement('div');
+  row.className = 'sys-row svc';
+
+  const disp = document.createElement('div');
+  disp.className = 'cell';
+  const t = document.createElement('div');
+  t.className = 'name';
+  t.textContent = s.display || s.name;
+  disp.appendChild(t);
+  if (s.desc) {
+    const d = document.createElement('div');
+    d.className = 'sub';
+    d.textContent = s.desc;
+    d.title = s.desc;
+    disp.appendChild(d);
+  }
+  row.appendChild(disp);
+
+  const nm = document.createElement('div');
+  nm.className = 'cell muted';
+  nm.style.fontFamily = 'Consolas, monospace';
+  nm.textContent = s.name;
+  nm.title = s.name;
+  row.appendChild(nm);
+
+  const st = document.createElement('div');
+  st.className = 'cell st';
+  const dot = document.createElement('span');
+  dot.className = 'sec-dot ' + (s.state === 'running' ? 'on' : (s.state === 'stopped' ? 'off' : 'warn'));
+  const stTxt = document.createElement('span');
+  stTxt.textContent = SVC_STATE_TEXT[s.state] || s.state;
+  st.append(dot, stTxt);
+  row.appendChild(st);
+
+  const startCell = document.createElement('div');
+  startCell.className = 'cell';
+  const sel = document.createElement('select');
+  sel.className = 'sel';
+  sel.style.cssText = 'font-size:11px;padding:3px 6px;border-radius:7px';
+  ['auto', 'auto-delayed', 'demand', 'disabled'].forEach(v => {
+    const o = document.createElement('option');
+    o.value = v;
+    o.textContent = SVC_START_TEXT[v];
+    if (s.startType === v) o.selected = true;
+    sel.appendChild(o);
+  });
+  if (s.startType === 'boot' || s.startType === 'system' || s.startType === 'unknown') {
+    const o = document.createElement('option');
+    o.value = s.startType;
+    o.textContent = SVC_START_TEXT[s.startType] || s.startType;
+    o.selected = true;
+    sel.appendChild(o);
+  }
+  sel.disabled = !!s.protected;
+  sel.addEventListener('change', () => changeSvcStartType(s, sel));
+  startCell.appendChild(sel);
+  row.appendChild(startCell);
+
+  const pid = document.createElement('div');
+  pid.className = 'cell muted';
+  pid.textContent = s.pid ? s.pid : '—';
+  row.appendChild(pid);
+
+  const act = document.createElement('div');
+  act.className = 'cell act';
+  const running = s.state === 'running';
+  if (running) {
+    act.appendChild(svcBtn('重启', s, 'restart', s.protected));
+    act.appendChild(svcBtn('停止', s, 'stop', s.protected || !s.canStop));
+  } else {
+    act.appendChild(svcBtn('启动', s, 'start', s.protected));
+  }
+  row.appendChild(act);
+
+  return row;
+}
+
+function svcBtn(label, s, action, disabled) {
+  const b = document.createElement('button');
+  b.className = 'btn ghost tiny' + (action === 'stop' ? ' danger' : '');
+  b.textContent = label;
+  b.disabled = !!disabled;
+  if (disabled && s.protected) b.title = '该服务受保护，已禁止操作';
+  b.addEventListener('click', () => svcAction(s, action));
+  return b;
+}
+
+async function svcAction(s, action) {
+  const verb = action === 'start' ? '启动' : (action === 'stop' ? '停止' : '重启');
+  const warn = action === 'stop' ? (SVC_STOP_WARN[s.name] || '') : '';
+  if (!window.confirm(`确定${verb}服务「${s.display || s.name}」？${warn ? '\n\n' + warn : ''}`)) return;
+  if (await runSvcCtl(`${action}:${s.name}`, verb)) loadSys(true);
+}
+
+async function changeSvcStartType(s, sel) {
+  const want = sel.value;
+  if (want === s.startType) return;
+  const label = SVC_START_TEXT[want] || want;
+  const extra = want === 'disabled' ? '\n\n设为「禁用」后，重启电脑该服务不会自动运行，依赖它的功能可能失效。' : '';
+  if (!window.confirm(`把服务「${s.display || s.name}」的启动类型改为「${label}」？${extra}`)) {
+    sel.value = s.startType;
+    return;
+  }
+  if (!await runSvcCtl(`starttype:${s.name}=${want}`, '修改启动类型')) {
+    sel.value = s.startType;
+    return;
+  }
+  loadSys(true);
+}
+
+async function runSvcCtl(spec, label) {
+  toast('正在' + label + '，如弹出 UAC 请允许…');
+  try {
+    const r = await window.api.svcCtl(spec);
+    if (!r) { toast(label + '失败', 'err'); return false; }
+    if (r.error === 'UAC_CANCELLED') { toast('已取消（需要管理员权限）', 'err'); return false; }
+    if (r.error) { toast(label + '失败：' + (r.detail || r.error), 'err'); return false; }
+    const steps = r.steps || [];
+    const bad = steps.filter(x => !x.ok);
+    if (bad.length) toast(bad.map(x => `${x.target}：${x.msg}`).join('；'), 'err');
+    else toast(`${label}完成：${steps.map(x => x.target).join('、')}`, 'ok');
+    return bad.length === 0;
+  } catch (e) {
+    toast(label + '失败：' + e.message, 'err');
+    return false;
+  }
+}

@@ -1,0 +1,283 @@
+﻿# 安全卫士 - 一键构建部署
+# 用法: .\build.ps1  [-Version 1.6.0] [-SkipPackage]
+#   不传 -Version 时使用 app/package.json 里的版本号
+
+param(
+    [string]$Version,
+    [switch]$SkipPackage
+)
+
+$ErrorActionPreference = 'Stop'
+$root = $PSScriptRoot
+if (-not $root) { $root = Split-Path -Parent $MyInvocation.MyCommand.Path }
+
+$appDir = Join-Path $root 'app'
+$coreDir = Join-Path $root 'core'
+$distDir = Join-Path $root 'dist'
+
+function Step($n, $msg) { Write-Host "`n[$n] $msg" -ForegroundColor Cyan }
+
+# ---------- 1. 版本号 ----------
+Step 1 '同步版本号'
+$pkgPath = Join-Path $appDir 'package.json'
+$pkg = Get-Content $pkgPath -Raw -Encoding UTF8 | ConvertFrom-Json
+if (-not $Version) { $Version = $pkg.version }
+if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "版本号格式不正确: $Version" }
+Write-Host "  目标版本: $Version"
+
+# package.json
+$raw = Get-Content $pkgPath -Raw -Encoding UTF8
+$raw = [regex]::Replace($raw, '"version"\s*:\s*"[^"]+"', "`"version`": `"$Version`"")
+[System.IO.File]::WriteAllText($pkgPath, $raw, (New-Object System.Text.UTF8Encoding($false)))
+
+# 后端 main.cpp
+$cppPath = Join-Path $coreDir 'main.cpp'
+$cpp = [System.IO.File]::ReadAllText($cppPath, [System.Text.Encoding]::UTF8)
+$cpp = [regex]::Replace($cpp, '\{\\"version\\":\\"[0-9.]+\\"\}', '{\"version\":\"' + $Version + '\"}')
+[System.IO.File]::WriteAllText($cppPath, $cpp, (New-Object System.Text.UTF8Encoding($false)))
+
+# 界面
+$htmlPath = Join-Path $appDir 'renderer\index.html'
+$html = [System.IO.File]::ReadAllText($htmlPath, [System.Text.Encoding]::UTF8)
+$html = [regex]::Replace($html, 'id="verPill">v[0-9.]+', 'id="verPill">v' + $Version)
+$html = [regex]::Replace($html, 'id="aboutVer">[0-9.]+', 'id="aboutVer">' + $Version)
+[System.IO.File]::WriteAllText($htmlPath, $html, (New-Object System.Text.UTF8Encoding($false)))
+Write-Host "  package.json / main.cpp / index.html 已统一"
+
+# ---------- 2. 编译后端 ----------
+Step 2 '编译 C++ 后端'
+Push-Location $coreDir
+& cmd /c "build.bat" | Out-Null
+if (-not (Test-Path (Join-Path $coreDir 'NetRepair.exe'))) { Pop-Location; throw '后端编译失败' }
+$coreVer = (& (Join-Path $coreDir 'NetRepair.exe') --version | Out-String).Trim()
+Pop-Location
+Write-Host "  后端输出: $coreVer"
+
+# ---------- 3. 写入构建信息 ----------
+Step 3 '写入构建信息'
+$now = Get-Date
+$build = [ordered]@{
+    version  = $Version
+    core     = ($coreVer -replace '.*"version"\s*:\s*"([^"]+)".*', '$1')
+    built    = $now.ToString('yyyy-MM-dd HH:mm:ss')
+    buildId  = $now.ToString('yyyyMMdd-HHmm')
+    machine  = $env:COMPUTERNAME
+}
+$buildPath = Join-Path $appDir 'build.json'
+$json = $build | ConvertTo-Json
+[System.IO.File]::WriteAllText($buildPath, $json, (New-Object System.Text.UTF8Encoding($false)))
+Write-Host "  $buildPath"
+Write-Host "  构建号: $($build.buildId)"
+
+if ($SkipPackage) { Write-Host "`n已跳过打包（-SkipPackage）" -ForegroundColor Yellow; return }
+
+function Invoke-WithRetry {
+    param([scriptblock]$Action, [string]$What, [int]$Attempts = 8, [int]$DelaySec = 5)
+    for ($i = 1; $i -le $Attempts; $i++) {
+        try { & $Action; return $true }
+        catch {
+            $msg = $_.Exception.Message.Split([char]10)[0]
+            Write-Host "  $What 失败($i/$Attempts): $msg" -ForegroundColor DarkYellow
+            if ($i -lt $Attempts) { Start-Sleep -Seconds $DelaySec }
+        }
+    }
+    return $false
+}
+# ---------- 4. 打包 ----------
+Step 4 '打包 Electron 应用'
+Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -eq '安全卫士' } | Stop-Process -Force
+Start-Sleep -Seconds 4
+# 输出到带版本号的目录：避开“上次的 app.asar 被 DLP/杀软占用”导致覆盖失败
+$target = Join-Path $distDir ("安全卫士-" + $Version)
+if (Test-Path $target) {
+    try {
+        Remove-Item $target -Recurse -Force -ErrorAction Stop
+    } catch {
+        Write-Host "  警告：同版本目录被占用，改用时间戳后缀" -ForegroundColor Yellow
+        $target = $target + "-" + (Get-Date -Format 'HHmmss')
+    }
+}
+
+# 清理更早的版本目录（占用中的跳过，不阻塞构建）
+Get-ChildItem $distDir -Directory -Filter '安全卫士-*' -ErrorAction SilentlyContinue |
+    Where-Object { $_.FullName -ne $target } |
+    ForEach-Object {
+        try { Remove-Item $_.FullName -Recurse -Force -ErrorAction Stop }
+        catch { Write-Host "  跳过旧版本（被占用）: $($_.Name)" -ForegroundColor DarkYellow }
+    }
+Remove-Item Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+Remove-Item Env:\NETREPAIR_VIEW -ErrorAction SilentlyContinue
+$env:ELECTRON_MIRROR = 'https://npmmirror.com/mirrors/electron/'
+
+Push-Location $appDir
+# 直接用「版本化 app 名」让打包器输出到最终目录，避免事后再移动（asar 会被 DLP/杀软短时占用）
+$packName = "安全卫士-$Version"
+$target = Join-Path $distDir "$packName-win32-x64"
+if (Test-Path $target) {
+    if (-not (Invoke-WithRetry -What '删除同版本旧目录' -Action { Remove-Item $target -Recurse -Force -ErrorAction Stop })) {
+        Write-Host "  旧目录持续被占用，本次输出带时间戳" -ForegroundColor Yellow
+        $packName = "$packName-" + (Get-Date -Format 'HHmmss')
+        $target = Join-Path $distDir "$packName-win32-x64"
+    }
+}
+& npx electron-packager . "$packName" --platform=win32 --arch=x64 `
+    --executable-name="安全卫士" `
+    --icon=icon.ico --out="$distDir" --overwrite --asar `
+    --app-version $Version --extra-resource="../core" `
+    --ignore="node_modules/@electron/packager" | Out-Null
+Pop-Location
+if (-not (Test-Path (Join-Path $target '安全卫士.exe'))) { throw "打包失败：未生成 $target\安全卫士.exe" }
+Write-Host "  输出目录: $target"
+
+# ---------- 4.1 产物校验 ----------
+$exe = Join-Path $target '安全卫士.exe'
+$required = @(
+    '安全卫士.exe',
+    'd3dcompiler_47.dll',
+    'icudtl.dat',
+    'resources\app.asar',
+    'resources\core\NetRepair.exe',
+    'locales\zh-CN.pak'
+)
+$missing = @()
+foreach ($f in $required) {
+    if (-not (Test-Path (Join-Path $target $f))) { $missing += $f }
+}
+if ($missing.Count -gt 0) {
+    throw "打包产物不完整，缺失: $($missing -join ', ')"
+}
+
+# asar 内必须包含构建信息
+$asarTxt = [System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes((Join-Path $target 'resources\app.asar')))
+if (-not $asarTxt.Contains($build.buildId)) {
+    throw "asar 内未找到构建号 $($build.buildId)，构建信息未打进包"
+}
+Write-Host "  产物校验通过（$($required.Count) 个关键文件 + 构建号）"
+
+# ---------- 4.2 启动冒烟测试 ----------
+Step 4.2 '启动冒烟测试'
+Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -eq '安全卫士' } | Stop-Process -Force
+Start-Sleep -Seconds 3
+Remove-Item Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+Remove-Item Env:\NETREPAIR_VIEW -ErrorAction SilentlyContinue
+
+if (-not ('SmokeWin' -as [type])) {
+    Add-Type @"
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public class SmokeWin {
+  public delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  public static string Find(string title) {
+    string res = "";
+    EnumWindows((h, l) => {
+      var t = new StringBuilder(256); GetWindowText(h, t, 256);
+      if (t.ToString() == title && IsWindowVisible(h)) { res = "ok"; return false; }
+      return true;
+    }, IntPtr.Zero);
+    return res;
+  }
+}
+"@
+}
+
+$proc = Start-Process -FilePath $exe -PassThru
+$found = $false
+for ($i = 0; $i -lt 90; $i++) {
+    Start-Sleep -Milliseconds 500
+    if ([SmokeWin]::Find('安全卫士') -eq 'ok') { $found = $true; break }
+}
+if (-not $found) {
+    Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -eq '安全卫士' } | Stop-Process -Force
+    $logPath = Join-Path $env:APPDATA 'safe-center\logs\app.log'
+    $tail = if (Test-Path $logPath) { (Get-Content $logPath -Tail 5) -join "`n" } else { '(无日志)' }
+    throw "启动冒烟测试失败：45 秒内没有出现可见主窗口。`n最近日志：`n$tail"
+}
+Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -eq '安全卫士' } | Stop-Process -Force
+Start-Sleep -Seconds 2
+Write-Host "  主窗口正常出现，进程已关闭"
+
+# ---------- 4.3 注册快捷方式 ----------
+Step 4.3 '注册快捷方式与 App Paths'
+$ws = New-Object -ComObject WScript.Shell
+$shortcuts = @(
+    (Join-Path ([Environment]::GetFolderPath('Desktop')) '安全卫士.lnk'),
+    (Join-Path ([Environment]::GetFolderPath('Programs')) '安全卫士.lnk')
+)
+foreach ($lnkPath in $shortcuts) {
+    $parent = Split-Path $lnkPath
+    if (-not (Test-Path $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
+    $sc = $ws.CreateShortcut($lnkPath)
+    $sc.TargetPath = $exe
+    $sc.WorkingDirectory = Split-Path $exe
+    $sc.Description = '安全卫士 - 网络修复 / 垃圾清理 / 系统设置'
+    $sc.IconLocation = "$exe,0"
+    $sc.Save()
+    Write-Host "  快捷方式: $lnkPath"
+}
+
+# App Paths（支持 Win+R 输入「安全卫士」直接启动）
+$appPathKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\安全卫士.exe'
+if (-not (Test-Path $appPathKey)) { New-Item -Path $appPathKey -Force | Out-Null }
+Set-ItemProperty -Path $appPathKey -Name '(default)' -Value $exe
+Set-ItemProperty -Path $appPathKey -Name 'Path' -Value (Split-Path $exe)
+Write-Host "  App Paths 已注册（Win+R → 安全卫士）"
+
+# ---------- 4.4 注册右键菜单 ----------
+Step 4.4 '注册资源管理器右键菜单'
+
+$classesRoot = 'HKCU:\Software\Classes'
+
+# 清理旧版扁平条目
+foreach ($stale in @(
+    'Directory\Background\shell\SafeCenter.Network',
+    'Directory\Background\shell\SafeCenter.Clean',
+    'Drive\shell\SafeCenter.Clean',
+    'Directory\Background\shell\SafeCenter',
+    'Drive\shell\SafeCenter')) {
+    $p = Join-Path $classesRoot $stale
+    if (Test-Path $p) { Remove-Item $p -Recurse -Force }
+}
+
+function Register-SafeCenterMenu {
+    param([string]$Scope)
+
+    $menuKey = Join-Path $classesRoot "$Scope\shell\SafeCenter"
+    New-Item -Path $menuKey -Force | Out-Null
+    # SubCommands 为空字符串 = 子项放到同级的 shell 子键下（形成级联菜单）
+    Set-ItemProperty -Path $menuKey -Name 'MUIVerb' -Value '安全卫士'
+    Set-ItemProperty -Path $menuKey -Name 'Icon' -Value $exe
+    Set-ItemProperty -Path $menuKey -Name 'SubCommands' -Value ''
+
+    $items = @(
+        @{ Id = '01open';    Label = '打开主界面';   Args = '--view=network' },
+        @{ Id = '02network'; Label = '检测网络';     Args = '--view=network' },
+        @{ Id = '03clean';   Label = '清理垃圾';     Args = '--view=clean' }
+    )
+    foreach ($it in $items) {
+        $sub = Join-Path $menuKey "shell\$($it.Id)"
+        New-Item -Path $sub -Force | Out-Null
+        Set-ItemProperty -Path $sub -Name '(default)' -Value $it.Label
+        Set-ItemProperty -Path $sub -Name 'Icon' -Value $exe
+        $cmd = Join-Path $sub 'command'
+        New-Item -Path $cmd -Force | Out-Null
+        Set-ItemProperty -Path $cmd -Name '(default)' -Value ('"' + $exe + '" ' + $it.Args)
+    }
+    Write-Host "  $Scope → 安全卫士（3 个子项）"
+}
+
+Register-SafeCenterMenu -Scope 'Directory\Background'
+Register-SafeCenterMenu -Scope 'Drive'
+Register-SafeCenterMenu -Scope 'Directory'
+# ---------- 5. 汇总 ----------
+Step 5 '部署完成'
+$sizeMB = [math]::Round(((Get-ChildItem (Split-Path $exe) -Recurse -Force -File |
+            Measure-Object Length -Sum).Sum) / 1MB, 0)
+Write-Host "  程序: $exe"
+Write-Host "  版本: $($build.version)  构建: $($build.built)  ($($build.buildId))"
+Write-Host "  体积: $sizeMB MB"
+Write-Host "  桌面快捷方式: $(Test-Path 'I:\桌面\安全卫士.lnk')" -NoNewline
+Write-Host ''

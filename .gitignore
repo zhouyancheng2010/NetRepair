@@ -1,0 +1,24 @@
+# 依赖与构建产物
+node_modules/
+app/node_modules/
+dist/
+dist-installer/
+
+# 已编译产物（由 build.bat / build.ps1 生成）
+core/NetRepair.exe
+core/NetRepair-debug.exe
+app/build.json
+
+# 编译中间文件
+core/*.obj
+core/*.pdb
+core/out.json
+
+# 调试图 / 临时文件
+.vscode/*.log
+*.tmp
+
+# 系统
+Thumbs.db
+desktop.ini
+.DS_Store
