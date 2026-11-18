@@ -67,6 +67,7 @@ contextBridge.exposeInMainWorld('api', {
   bigFiles: (opts) => ipcRenderer.invoke('bigFiles', opts),
   listDrives: () => ipcRenderer.invoke('listDrives'),
   showInFolder: (p) => ipcRenderer.invoke('showInFolder', p),
+  trashFiles: (paths) => ipcRenderer.invoke('trashFiles', paths),
   onBigProgress: (cb) => { ipcRenderer.on('big-progress', (e, v) => cb(v)); },
 
   // 资源管理器集成

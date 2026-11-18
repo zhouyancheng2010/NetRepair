@@ -628,13 +628,16 @@ body.busy .ring-fg { opacity: .35; }
 
 .big-row {
   display: grid;
-  grid-template-columns: 92px 1fr 86px 76px;
+  grid-template-columns: 26px 92px 1fr 86px 96px;
   align-items: center; gap: 12px;
   padding: 9px 12px; border-radius: 10px;
   border: 1px solid transparent;
   transition: background .16s;
+  cursor: pointer;
 }
 .big-row:hover { background: #f7fafd; border-color: var(--stroke); }
+.big-row.picked { background: #f4f9ff; border-color: #e2eefc; }
+.big-row input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
 
 .big-size {
   font-size: 13px; font-weight: 700; color: #33465c;

@@ -714,6 +714,18 @@ function bindEvents() {
 
   // 大文件
   $('btnBigScan').addEventListener('click', scanBig);
+  $('btnBigClean').addEventListener('click', cleanBig);
+  $('bigChkAll').addEventListener('change', (e) => {
+    const on = e.target.checked;
+    bigPicked.clear();
+    bigItems.forEach(it => { if (on) bigPicked.add(it.path); });
+    document.querySelectorAll('#bigList .big-row').forEach((row) => {
+      const chk = row.querySelector('input[type=checkbox]');
+      if (chk) chk.checked = on;
+      row.classList.toggle('picked', on);
+    });
+    updateBigFooter();
+  });
   window.api.onBigProgress((p) => {
     if (p && p.label) $('bigText').textContent = p.label;
   });
@@ -822,6 +834,8 @@ function initWindowDrag() {
 /* ---------------- 大文件 ---------------- */
 let bigInited = false;
 let bigBusy = false;
+let bigItems = [];
+let bigPicked = new Set();
 
 async function initBigView() {
   if (bigInited) return;
@@ -842,13 +856,26 @@ async function initBigView() {
 function renderBigRows(items, aborted, scanned) {
   const box = $('bigList');
   box.innerHTML = '';
-  if (!items || !items.length) {
+  bigItems = items || [];
+  bigPicked.clear();
+  updateBigFooter();
+  if (!bigItems.length) {
     box.innerHTML = '<div class="empty-tip">没有找到符合条件的文件</div>';
     return;
   }
-  items.forEach(it => {
+  const frag = document.createDocumentFragment();
+  bigItems.forEach((it) => {
     const row = document.createElement('div');
     row.className = 'big-row';
+
+    const chk = document.createElement('input');
+    chk.type = 'checkbox';
+    chk.className = 'big-chk';
+    chk.addEventListener('change', () => {
+      if (chk.checked) bigPicked.add(it.path); else bigPicked.delete(it.path);
+      row.classList.toggle('picked', chk.checked);
+      updateBigFooter();
+    });
 
     const size = document.createElement('div');
     size.className = 'big-size';
@@ -866,16 +893,59 @@ function renderBigRows(items, aborted, scanned) {
     const btn = document.createElement('button');
     btn.className = 'btn ghost big-open';
     btn.textContent = '打开位置';
-    btn.addEventListener('click', () => window.api.showInFolder(it.path));
+    btn.addEventListener('click', (e) => { e.stopPropagation(); window.api.showInFolder(it.path); });
 
-    row.append(size, path, date, btn);
-    box.appendChild(row);
+    // 点整行也能勾选（勾选框本身走原生行为）
+    row.addEventListener('click', (e) => {
+      if (e.target === chk) return;
+      chk.checked = !chk.checked;
+      chk.dispatchEvent(new Event('change'));
+    });
+
+    row.append(chk, size, path, date, btn);
+    frag.appendChild(row);
   });
+  box.appendChild(frag);
   if (aborted) {
     const tip = document.createElement('div');
     tip.className = 'empty-tip';
     tip.textContent = `扫描达到时间上限（已扫描 ${scanned} 个文件），结果可能不完整`;
     box.appendChild(tip);
+  }
+}
+
+function updateBigFooter() {
+  const picked = bigItems.filter(it => bigPicked.has(it.path));
+  const bytes = picked.reduce((s, it) => s + (it.bytes || 0), 0);
+  $('bigSelected').textContent = `已选 ${picked.length} 项 · ${fmtSize(bytes)}`;
+  $('btnBigClean').disabled = picked.length === 0;
+  const all = $('bigChkAll');
+  all.disabled = bigItems.length === 0;
+  all.checked = picked.length > 0 && picked.length === bigItems.length;
+  all.indeterminate = picked.length > 0 && picked.length < bigItems.length;
+}
+
+async function cleanBig() {
+  const picked = bigItems.filter(it => bigPicked.has(it.path));
+  if (!picked.length) return;
+  const bytes = picked.reduce((s, it) => s + (it.bytes || 0), 0);
+  const sample = picked.slice(0, 5).map(it => '· ' + it.path).join('\n');
+  const more = picked.length > 5 ? `\n… 另有 ${picked.length - 5} 个` : '';
+  if (!window.confirm(`把 ${picked.length} 个文件（${fmtSize(bytes)}）移到回收站？\n\n${sample}${more}\n\n删除后仍可从回收站还原。`)) return;
+  $('btnBigClean').disabled = true;
+  toast('正在移到回收站…');
+  try {
+    const r = await window.api.trashFiles(picked.map(it => it.path));
+    if (!r) { toast('操作失败', 'err'); return; }
+    if (r.failed && r.failed.length) {
+      toast(`已移入回收站 ${r.deleted} 个，${r.failed.length} 个失败：${r.failed[0].error}`, 'err');
+    } else {
+      toast(`已移入回收站 ${r.deleted} 个文件，释放 ${fmtSize(r.bytes)}`, 'ok');
+    }
+  } catch (e) {
+    toast('删除失败：' + e.message, 'err');
+  } finally {
+    await scanBig();
   }
 }
 
@@ -887,6 +957,9 @@ async function scanBig() {
   $('bigProgress').classList.add('indeterminate');
   $('bigText').textContent = '准备中…';
   $('bigList').innerHTML = '<div class="empty-tip">正在扫描，C 盘约需 20–60 秒…</div>';
+  bigItems = [];
+  bigPicked.clear();
+  updateBigFooter();
 
   const minMB = Number($('bigThreshold').value);
   const drive = $('bigDrive').value || 'C:';

@@ -670,6 +670,36 @@ ipcMain.handle('showInFolder', async (event, p) => {
   try { shell.showItemInFolder(String(p || '')); return true; } catch (e) { return false; }
 });
 
+/* ---------------- 大文件清理（移到回收站，可还原） ---------------- */
+ipcMain.handle('trashFiles', async (event, paths) => {
+  const list = Array.isArray(paths) ? paths.slice(0, 300) : [];
+  const result = { ok: true, deleted: 0, bytes: 0, failed: [] };
+  const winRoot = (process.env.SystemRoot || 'C:\\Windows').toLowerCase();
+  const progRoot = (process.env.ProgramFiles || 'C:\\Program Files').toLowerCase();
+
+  for (const raw of list) {
+    try {
+      const abs = path.resolve(String(raw || ''));
+      const st = fs.lstatSync(abs);
+      if (!st.isFile()) { result.failed.push({ path: abs, error: '不是普通文件' }); continue; }
+      const lower = abs.toLowerCase();
+      if (lower.startsWith(winRoot + '\\') || lower.startsWith(progRoot.toLowerCase() + '\\')) {
+        result.failed.push({ path: abs, error: '系统/程序目录，已拒绝' });
+        continue;
+      }
+      await shell.trashItem(abs);          // 走回收站，误删可还原
+      result.deleted += 1;
+      result.bytes += st.size;
+    } catch (e) {
+      result.failed.push({ path: String(raw), error: e.message });
+    }
+  }
+  result.ok = result.failed.length === 0;
+  logLine('INFO', `trashFiles deleted=${result.deleted}/${list.length} bytes=${result.bytes} failed=${result.failed.length}`);
+  auditSys('trash', String(list.length), { ok: result.ok, error: result.failed.length ? result.failed[0].error : '', name: result.deleted + ' 个文件' });
+  return result;
+});
+
 ipcMain.handle('estimate', async (event, id) => {
   logLine('INFO', 'estimate ' + id);
   return callDirect(['--estimate', String(id || '')]);

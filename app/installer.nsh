@@ -1,6 +1,20 @@
 ; 安全卫士 - NSIS 自定义安装脚本
 ; 安装时写入右键菜单与 App Paths，卸载时清理
 
+!macro customInit
+  ; 安装前先结束正在运行的实例（便携版 / 旧版本）。
+  ; 不结束的话：文件可能被占用，而且安装完成后自动启动会被单实例锁转发到旧进程，
+  ; 用户看到的是"装完没反应"，会被当成安装失败。
+  nsExec::Exec 'taskkill /f /im "安全卫士.exe"'
+  Sleep 600
+!macroend
+
+!macro customUnInit
+  ; 卸载前同样先结束进程，否则 exe 被占用删不掉
+  nsExec::Exec 'taskkill /f /im "安全卫士.exe"'
+  Sleep 600
+!macroend
+
 !macro customInstall
   ; ---------- App Paths（Win+R 直接输入「安全卫士」）----------
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\App Paths\安全卫士.exe" "" "$INSTDIR\安全卫士.exe"

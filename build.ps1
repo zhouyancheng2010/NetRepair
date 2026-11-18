@@ -109,25 +109,28 @@ Get-ChildItem $distDir -Directory -Filter '安全卫士-*' -ErrorAction Silently
     }
 Remove-Item Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
 Remove-Item Env:\NETREPAIR_VIEW -ErrorAction SilentlyContinue
-$env:ELECTRON_MIRROR = 'https://npmmirror.com/mirrors/electron/'
 
 Push-Location $appDir
-# 直接用「版本化 app 名」让打包器输出到最终目录，避免事后再移动（asar 会被 DLP/杀软短时占用）
-$packName = "安全卫士-$Version"
-$target = Join-Path $distDir "$packName-win32-x64"
+# 便携版改用 electron-builder 的 dir 目标：复用本地 node_modules/electron/dist，
+# 不走 electron-packager 的网络下载（镜像不可达时会卡在 "Downloading Electron"）。
+$target = Join-Path $distDir "安全卫士-$Version-win32-x64"
 if (Test-Path $target) {
     if (-not (Invoke-WithRetry -What '删除同版本旧目录' -Action { Remove-Item $target -Recurse -Force -ErrorAction Stop })) {
         Write-Host "  旧目录持续被占用，本次输出带时间戳" -ForegroundColor Yellow
-        $packName = "$packName-" + (Get-Date -Format 'HHmmss')
-        $target = Join-Path $distDir "$packName-win32-x64"
+        $target = $target + "-" + (Get-Date -Format 'HHmmss')
     }
 }
-& npx electron-packager . "$packName" --platform=win32 --arch=x64 `
-    --executable-name="安全卫士" `
-    --icon=icon.ico --out="$distDir" --overwrite --asar `
-    --app-version $Version --extra-resource="../core" `
-    --ignore="node_modules/@electron/packager" | Out-Null
+$stage = Join-Path $distDir '_pack'
+if (Test-Path $stage) { Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue }
+$env:CSC_IDENTITY_AUTO_DISCOVERY = 'false'
+& npx electron-builder --win dir --x64 --config.directories.output="$stage" | Out-Null
+$packExit = $LASTEXITCODE
 Pop-Location
+if ($packExit -ne 0) { throw "便携版打包失败（exit $packExit）" }
+$unpacked = Join-Path $stage 'win-unpacked'
+if (-not (Test-Path (Join-Path $unpacked '安全卫士.exe'))) { throw "便携版打包失败：未生成 win-unpacked\安全卫士.exe" }
+Move-Item -Path $unpacked -Destination $target -Force
+Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
 if (-not (Test-Path (Join-Path $target '安全卫士.exe'))) { throw "打包失败：未生成 $target\安全卫士.exe" }
 Write-Host "  输出目录: $target"
 
