@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, Tray, Menu, nativeImage, screen, dialog, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, Tray, Menu, nativeImage, screen, dialog, Notification, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -703,6 +703,196 @@ ipcMain.handle('trashFiles', async (event, paths) => {
 ipcMain.handle('estimate', async (event, id) => {
   logLine('INFO', 'estimate ' + id);
   return callDirect(['--estimate', String(id || '')]);
+});
+
+
+
+/* ---------------- 共享（SMB）/ 用户 / 凭据 ---------------- */
+// 这些模块涉及的系统对象（共享、会话、ACL、凭据、本地账户）用 PS 批处理产出 JSON；
+// 脚本放在 app/ps/*.ps1，运行时复制到临时目录执行，避免把大段 PS 塞进 JS。
+function psScript(name) { return path.join(__dirname, 'ps', name); }
+function tmpName(ext) { return path.join(os.tmpdir(), `nr-${Date.now()}-${Math.random().toString(16).slice(2, 7)}.${ext}`); }
+function psQuote(s) { return "'" + String(s).replace(/'/g, "''") + "'"; }
+
+// 运行脚本，把 -Out 写到 outFile；返回退出码
+function runPS(name, args, elevated, outFile) {
+  return new Promise((resolve) => {
+    let script;
+    try { script = fs.readFileSync(psScript(name), 'utf8').replace(/^\uFEFF/, ''); }
+    catch (e) { return resolve(-1); }
+    const wrapper = tmpName('ps1');
+    try {
+      // 目标脚本内容内联进 wrapper，避免 asar 路径无法被 powershell 直接读取
+      const code = script + "\n";
+      const psArg = (s) => (/^-[A-Za-z]/.test(String(s)) ? String(s) : psQuote(s));
+      const invoke = `& { ${code} } ${(args || []).map(psArg).join(' ')} -Out ${psQuote(outFile)}`;
+      fs.writeFileSync(wrapper, '\uFEFF' + invoke, 'utf8');
+    } catch (e) { return resolve(-1); }
+    const done = (code) => { try { fs.unlinkSync(wrapper); } catch (e) {} resolve(code); };
+    let child;
+    if (elevated) {
+      const inner = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + wrapper + '"';
+      const cmd = "$ErrorActionPreference='Stop'; try { $p = Start-Process -FilePath 'powershell.exe' -ArgumentList " + psQuote(inner) + " -Verb RunAs -PassThru -Wait -WindowStyle Hidden; exit $p.ExitCode } catch { exit 1223 }";
+      child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', cmd], { windowsHide: true });
+    } else {
+      child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', wrapper], { windowsHide: true });
+    }
+    child.on('error', () => done(-1));
+    child.on('close', (code) => done(code));
+  });
+}
+
+async function runPSJson(name, args, elevated) {
+  const out = tmpName('json');
+  const code = await runPS(name, args, elevated, out);
+  let data = null;
+  try { data = JSON.parse(fs.readFileSync(out, 'utf8').replace(/^\uFEFF/, '')); } catch (e) {}
+  try { fs.unlinkSync(out); } catch (e) {}
+  if (code === 1223) return { error: 'UAC_CANCELLED' };
+  return data || { error: 'PS_NO_RESULT', code };
+}
+
+function writeReq(obj) {
+  const f = tmpName('json');
+  fs.writeFileSync(f, JSON.stringify(obj), 'utf8');
+  return f;
+}
+
+ipcMain.handle('smbStatus', async () => runPSJson('smb-status.ps1', [], false));
+
+ipcMain.handle('smbAction', async (event, req) => {
+  const rf = writeReq(req || {});
+  const r = await runPSJson('smb-action.ps1', ['-Json', rf], true);
+  try { fs.unlinkSync(rf); } catch (e) {}
+  auditSys('smb', String((req || {}).action || ''), { ok: !!(r && r.ok), error: (r && r.msg) || '', name: String((req || {}).name || (req || {}).target || '') });
+  return r;
+});
+
+ipcMain.handle('smbExport', async (event, opts) => {
+  const o = opts || {};
+  const r = await dialog.showSaveDialog(win, {
+    title: '导出共享与权限',
+    defaultPath: path.join(app.getPath('documents'), `共享权限备份-${new Date().toISOString().slice(0, 10)}.json`),
+    filters: [{ name: 'JSON', extensions: ['json'] }]
+  });
+  if (r.canceled || !r.filePath) return { ok: false, cancelled: true };
+  const args = o.ntfs ? ['-Ntfs', '-Depth', String(Number.isInteger(o.depth) ? o.depth : 3)] : [];
+  const code = await runPS('smb-export.ps1', args, false, r.filePath);
+  if (code !== 0) return { ok: false, msg: '导出失败（退出码 ' + code + '）' };
+  let summary = {};
+  try {
+    const d = JSON.parse(fs.readFileSync(r.filePath, 'utf8').replace(/^\uFEFF/, ''));
+    summary = { shares: (d.shares || []).length, groups: (d.groups || []).length, ntfs: (d.ntfs || []).length };
+  } catch (e) {}
+  return { ok: true, file: r.filePath, summary };
+});
+
+ipcMain.handle('smbImport', async (event, opts) => {
+  const o = opts || {};
+  const r = await dialog.showOpenDialog(win, {
+    title: '选择共享权限备份',
+    filters: [{ name: 'JSON', extensions: ['json'] }],
+    properties: ['openFile']
+  });
+  if (r.canceled || !r.filePaths.length) return { ok: false, cancelled: true };
+  const file = r.filePaths[0];
+  if (!o.dryRun) {
+    try { await runPS('smb-export.ps1', ['-Ntfs', '-Depth', '3'], false, file + '.before.json'); } catch (e) {}
+  }
+  const args = ['-InFile', file, '-Mode', o.mode === 'replace' ? 'replace' : 'merge'];
+  if (o.dryRun) args.push('-DryRun');
+  const res = await runPSJson('smb-import.ps1', args, !o.dryRun);
+  auditSys('smb-import', path.basename(file), { ok: !!(res && res.ok), name: o.dryRun ? 'dry-run' : 'apply' });
+  return res;
+});
+
+/* ---------------- 用户管理 ---------------- */
+ipcMain.handle('usersStatus', async () => runPSJson('users.ps1', ['-Mode', 'status'], false));
+
+ipcMain.handle('usersAction', async (event, req) => {
+  const rf = writeReq(req || {});
+  const r = await runPSJson('users.ps1', ['-Mode', 'action', '-Json', rf], true);
+  try { fs.unlinkSync(rf); } catch (e) {}
+  auditSys('user', String((req || {}).action || '') + ' ' + String((req || {}).name || ''), { ok: !!(r && r.ok), error: (r && r.msg) || (r && r.error) || '' });
+  return r;
+});
+
+ipcMain.handle('usersExport', async () => {
+  const r = await dialog.showSaveDialog(win, {
+    title: '导出用户与组',
+    defaultPath: path.join(app.getPath('documents'), `用户与组备份-${new Date().toISOString().slice(0, 10)}.json`),
+    filters: [{ name: 'JSON', extensions: ['json'] }]
+  });
+  if (r.canceled || !r.filePath) return { ok: false, cancelled: true };
+  const code = await runPS('users.ps1', ['-Mode', 'export'], false, r.filePath);
+  if (code !== 0) return { ok: false, msg: '导出失败（退出码 ' + code + '）' };
+  let summary = {};
+  try {
+    const d = JSON.parse(fs.readFileSync(r.filePath, 'utf8').replace(/^\uFEFF/, ''));
+    summary = { users: (d.users || []).length, groups: (d.groups || []).length };
+  } catch (e) {}
+  return { ok: true, file: r.filePath, summary, note: '密码不会导出（Windows 不提供读取），导入时需提供初始密码' };
+});
+
+ipcMain.handle('usersImport', async (event, opts) => {
+  const o = opts || {};
+  const r = await dialog.showOpenDialog(win, {
+    title: '选择用户备份',
+    filters: [{ name: 'JSON', extensions: ['json'] }],
+    properties: ['openFile']
+  });
+  if (r.canceled || !r.filePaths.length) return { ok: false, cancelled: true };
+  const rf = writeReq({ password: String(o.password || '') });
+  const res = await runPSJson('users.ps1', ['-Mode', 'import', '-In', r.filePaths[0], '-Json', rf], true);
+  try { fs.unlinkSync(rf); } catch (e) {}
+  auditSys('user-import', path.basename(r.filePaths[0]), { ok: !!(res && res.ok), error: (res && res.error) || '' });
+  return res;
+});
+
+/* ---------------- 凭据管理 ---------------- */
+ipcMain.handle('credStatus', async () => runPSJson('cred.ps1', ['-Mode', 'status'], false));
+
+ipcMain.handle('credAction', async (event, req) => {
+  const rf = writeReq(req || {});
+  const r = await runPSJson('cred.ps1', ['-Mode', 'action', '-Json', rf], true);
+  try { fs.unlinkSync(rf); } catch (e) {}
+  auditSys('cred', String((req || {}).action || '') + ' ' + String((req || {}).target || ''), { ok: !!(r && r.ok), error: (r && r.msg) || '' });
+  return r;
+});
+
+ipcMain.handle('credExport', async (event, opts) => {
+  const o = opts || {};
+  const r = await dialog.showSaveDialog(win, {
+    title: '导出凭据',
+    defaultPath: path.join(app.getPath('documents'), `凭据备份-${new Date().toISOString().slice(0, 10)}.json`),
+    filters: [{ name: 'JSON', extensions: ['json'] }]
+  });
+  if (r.canceled || !r.filePath) return { ok: false, cancelled: true };
+  const args = ['-Mode', 'export'];
+  if (o.passphrase) args.push('-Passphrase', String(o.passphrase));
+  const code = await runPS('cred.ps1', args, false, r.filePath);
+  if (code !== 0) return { ok: false, msg: '导出失败（退出码 ' + code + '）' };
+  let count = 0;
+  try {
+    const d = JSON.parse(fs.readFileSync(r.filePath, 'utf8').replace(/^\uFEFF/, ''));
+    count = d.enc ? -1 : (d.items || []).length;
+  } catch (e) {}
+  return { ok: true, file: r.filePath, count, encrypted: !!o.passphrase };
+});
+
+ipcMain.handle('credImport', async (event, opts) => {
+  const o = opts || {};
+  const r = await dialog.showOpenDialog(win, {
+    title: '选择凭据备份',
+    filters: [{ name: 'JSON', extensions: ['json'] }],
+    properties: ['openFile']
+  });
+  if (r.canceled || !r.filePaths.length) return { ok: false, cancelled: true };
+  const args = ['-Mode', 'import', '-In', r.filePaths[0]];
+  if (o.passphrase) args.push('-Passphrase', String(o.passphrase));
+  const res = await runPSJson('cred.ps1', args, true);
+  auditSys('cred-import', path.basename(r.filePaths[0]), { ok: !!(res && res.ok), error: (res && res.error) || '' });
+  return res;
 });
 
 ipcMain.handle('secScan', async () => {

@@ -87,6 +87,22 @@ contextBridge.exposeInMainWorld('api', {
   buildInfo: () => ipcRenderer.invoke('buildInfo'),
 
   // 系统
+  // 共享 / 用户 / 凭据
+  smbStatus: () => ipcRenderer.invoke('smbStatus'),
+  smbAction: (req) => ipcRenderer.invoke('smbAction', req),
+  smbExport: (opts) => ipcRenderer.invoke('smbExport', opts),
+  smbImport: (opts) => ipcRenderer.invoke('smbImport', opts),
+  usersStatus: () => ipcRenderer.invoke('usersStatus'),
+  usersAction: (req) => ipcRenderer.invoke('usersAction', req),
+  usersExport: () => ipcRenderer.invoke('usersExport'),
+  usersImport: (opts) => ipcRenderer.invoke('usersImport', opts),
+  credStatus: () => ipcRenderer.invoke('credStatus'),
+  credAction: (req) => ipcRenderer.invoke('credAction', req),
+  credExport: (opts) => ipcRenderer.invoke('credExport', opts),
+  credImport: (opts) => ipcRenderer.invoke('credImport', opts),
+  copyText: (t) => ipcRenderer.invoke('copyText', t),
+  openPath: (p) => ipcRenderer.invoke('openPath', p),
+
   openLogs: () => ipcRenderer.invoke('openLogs'),
   openHosts: () => ipcRenderer.invoke('openHosts'),
   openProxySettings: () => ipcRenderer.invoke('openProxySettings')

@@ -777,3 +777,38 @@ body.col-resizing * { cursor: col-resize !important; }
 
 .sys-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-shrink: 0; }
 .sys-busy { font-size: 11.5px; color: var(--accent); }.nm-name.unknown { color: #93a3b8; }
+
+/* ================= 共享 / 用户 / 凭据 ================= */
+.share-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.share-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.share-card {
+  background: var(--card); border: 1px solid var(--stroke); border-radius: 14px;
+  padding: 10px 13px; display: flex; flex-direction: column; gap: 3px;
+  box-shadow: 0 4px 18px rgba(31, 66, 108, .05);
+}
+.share-card span { font-size: 11px; color: var(--text-faint); }
+.share-card b { font-size: 14.5px; color: #1b2c42; }
+.share-card small { font-size: 10.5px; color: #93a3b8; }
+
+.share-tabs { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.share-tab {
+  border: none; background: transparent; font-family: inherit; font-size: 12.5px;
+  color: var(--text-dim); padding: 6px 13px; border-radius: 9px; cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+.share-tab:hover { background: #eef4fb; color: #1b2c42; }
+.share-tab.active { background: #fff; color: #1a72d0; font-weight: 600; box-shadow: 0 2px 8px rgba(31, 66, 108, .1); }
+.share-actions { margin-left: auto; display: flex; gap: 6px; }
+
+.sys-thead.share, .sys-row.share { grid-template-columns: 170px minmax(120px,1fr) 70px minmax(140px,1.3fr) 60px 168px; }
+.sys-thead.sess,  .sys-row.sess  { grid-template-columns: 150px 150px 130px 70px 80px 110px; }
+.sys-thead.file,  .sys-row.file  { grid-template-columns: minmax(200px,1fr) 150px 140px 110px; }
+.sys-thead.diag,  .sys-row.diag  { grid-template-columns: 190px 90px minmax(200px,1fr); }
+.sys-thead.user,  .sys-row.user  { grid-template-columns: 130px 110px 80px minmax(140px,1fr) 130px 170px; }
+.sys-thead.grp,   .sys-row.grp   { grid-template-columns: 150px minmax(200px,1fr) minmax(150px,1fr); }
+.sys-thead.cred,  .sys-row.cred  { grid-template-columns: minmax(180px,1.4fr) 160px 70px 70px 130px 110px; }
+.sys-row.share, .sys-row.sess, .sys-row.file, .sys-row.diag, .sys-row.user, .sys-row.grp, .sys-row.cred { height: auto; min-height: 40px; padding-top: 6px; padding-bottom: 6px; }
+.sys-row .acl { font-size: 10.5px; color: #5b6b80; line-height: 1.5; }
+.sys-row .acl i { font-style: normal; color: #1a72d0; }
+.share-badge { display: inline-block; padding: 1px 6px; border-radius: 6px; font-size: 10px; background: #eef4fb; color: #5b6b80; }
+.share-badge.hid { background: #fff5e6; color: #a86a00; }

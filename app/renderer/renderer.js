@@ -40,7 +40,7 @@ function switchView(name) {
   state.view = name;
   document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.view === name));
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
-  const titles = { network: '网络修复', nm: '网络管理', clean: '垃圾清理', big: '大文件', bsod: '蓝屏修复', audit: '安全检查', sys: '系统', settings: '设置' };
+  const titles = { network: '网络修复', nm: '网络管理', clean: '垃圾清理', big: '大文件', bsod: '蓝屏修复', audit: '安全检查', sys: '系统', share: '共享', users: '用户', cred: '凭据', settings: '设置' };
   $('pageTitle').textContent = titles[name] || '';
 
   if (name === 'clean' && !state.clean && !state.cleanBusy) loadClean();
@@ -50,6 +50,9 @@ function switchView(name) {
   if (name === 'bsod') loadBsod();
   if (name === 'audit') loadAudit();
   if (name === 'sys') initSysView();
+  if (name === 'share') initShareView();
+  if (name === 'users') initUsersView();
+  if (name === 'cred') initCredView();
 }
 
 /* ---------------- 网络修复 ---------------- */
@@ -681,6 +684,24 @@ function bindEvents() {
   $('btnSysRefresh').addEventListener('click', () => loadSys(true));
   document.querySelectorAll('.sys-thead span.sortable').forEach(sp => sp.addEventListener('click', () => sortSys(sp.dataset.sort)));
   initColResize();
+
+  // 共享
+  document.querySelectorAll('#view-share .share-tab').forEach(t => t.addEventListener('click', () => switchShareTab(t.dataset.tab)));
+  $('btnSmbRefresh').addEventListener('click', loadShare);
+  $('btnShareNew').addEventListener('click', newShare);
+  $('btnSmbExport').addEventListener('click', exportSharePerms);
+  $('btnSmbImport').addEventListener('click', importSharePerms);
+  // 用户
+  document.querySelectorAll('#view-users .share-tab').forEach(t => t.addEventListener('click', () => switchUserTab(t.dataset.utab)));
+  $('btnUsersRefresh').addEventListener('click', loadUsers);
+  $('btnUserNew').addEventListener('click', newUser);
+  $('btnUsersExport').addEventListener('click', exportUsers);
+  $('btnUsersImport').addEventListener('click', importUsers);
+  // 凭据
+  $('btnCredRefresh').addEventListener('click', loadCreds);
+  $('btnCredNew').addEventListener('click', newCred);
+  $('btnCredExport').addEventListener('click', exportCreds);
+  $('btnCredImport').addEventListener('click', importCreds);
   $('btnHarden').addEventListener('click', runHarden);
   $('btnBsodQuick').addEventListener('click', () => runBsodFix('quick'));
   $('btnBsodSfc').addEventListener('click', () => runBsodFix('sfc'));
@@ -786,7 +807,7 @@ async function boot() {
   applySavedSysCols();
 
   const hash = (location.hash || '').replace('#', '');
-  const startView = ['network', 'nm', 'clean', 'big', 'bsod', 'audit', 'sys', 'settings'].includes(hash) ? hash : 'network';
+  const startView = ['network', 'nm', 'clean', 'big', 'bsod', 'audit', 'sys', 'share', 'users', 'cred', 'settings'].includes(hash) ? hash : 'network';
   switchView(startView);
 
   if (state.settings.autoScan) {
@@ -1408,7 +1429,7 @@ async function loadAudit() {
 }
 /* ---------------- 一键加固 ---------------- */
 async function runHarden() {
-  if (!window.confirm('将执行以下加固：\n\n1) 禁用 SMBv1（需重启）\n2) 停用 UPnP/SSDP 服务\n3) 防火墙阻断 TCP 445 入站（会影响本机文件共享）\n4) 密码最小长度设为 8 位\n\n继续？')) return;
+  if (!window.confirm('将执行以下加固：\n\n1) 禁用 SMBv1（需重启）\n2) 停用 UPnP/SSDP 服务\n3) 仅在「公用网络」下阻断 TCP 445 入站（专用网络/局域网共享不受影响）\n4) 密码最小长度设为 8 位\n\n继续？')) return;
   toast('正在加固，请在 UAC 提示中允许…');
   try {
     const r = await window.api.harden('all');
@@ -1926,4 +1947,485 @@ function resetSysCols(key, table) {
   state.settings.sysCols = cur;
   try { window.api.setSettings({ sysCols: cur }); } catch (e) {}
   toast('已恢复自适应列宽', 'ok');
+}
+
+/* ---------------- 共享（SMB） ---------------- */
+const shareState = { status: null, tab: 'shares', busy: false };
+
+function initShareView() {
+  if (!shareState.status && !shareState.busy) loadShare();
+  else renderShareAll();
+}
+
+async function loadShare() {
+  if (shareState.busy) return;
+  shareState.busy = true;
+  $('shareRows').innerHTML = '<div class="empty-tip">读取中…</div>';
+  try {
+    const s = await window.api.smbStatus();
+    if (!s || s.error) { toast('读取共享状态失败：' + ((s && s.error) || '未知'), 'err'); $('shareRows').innerHTML = '<div class="empty-tip">读取失败</div>'; return; }
+    shareState.status = s;
+    renderShareAll();
+  } catch (e) {
+    toast('读取失败：' + e.message, 'err');
+  } finally { shareState.busy = false; }
+}
+
+function renderShareAll() {
+  const s = shareState.status;
+  if (!s) return;
+  const svc = (s.services || []).find(x => x.name === 'LanmanServer') || {};
+  $('smbSvc').textContent = svc.status === 'Running' ? '运行中' : (svc.status || '—');
+  $('smbSvc').style.color = svc.status === 'Running' ? '#0d8a5f' : '#c0392f';
+  $('smbSvcSub').textContent = 'LanmanServer · ' + ((s.services || []).map(x => x.name + '=' + x.status).join(' / ') || '—');
+
+  const fw = (s.blockRules || []);
+  $('smbFw').textContent = (s.port445 > 0 ? '445 监听' : '445 未监听');
+  $('smbFw').style.color = s.port445 > 0 ? '#0d8a5f' : '#c0392f';
+  $('smbFwSub').textContent = fw.length
+    ? '存在阻断规则：' + fw.map(r => r.profile).join(',')
+    : '无自定义阻断 · SMB-In 放行 ' + ((s.allowRules || []).filter(r => r.enabled).length) + ' 条';
+
+  $('smbProto').textContent = 'SMB1 ' + (s.server && s.server.smb1 ? '开' : '关') + ' · SMB2+ ' + (s.server && s.server.smb2 ? '开' : '关');
+  $('smbProtoSub').textContent = '签名 ' + (s.server && s.server.signing ? '必需' : '可选') + ' · 加密 ' + (s.server && s.server.encrypt ? '开' : '关');
+
+  const nets = (s.networks || []).map(n => n.name + '=' + (n.category === 'Private' ? '专用' : n.category === 'Public' ? '公用' : n.category));
+  $('smbNet').textContent = (s.networks && s.networks[0] ? (s.networks[0].category === 'Private' ? '专用网络' : s.networks[0].category) : '—');
+  $('smbNetSub').textContent = s.computer + ' · ' + (s.ipv4 || []).join(' / ');
+
+  $('shareCount').textContent = (s.shares || []).length;
+  $('sessCount').textContent = (s.sessions || []).length;
+  renderShareTab();
+}
+
+function switchShareTab(tab) {
+  shareState.tab = tab;
+  document.querySelectorAll('#view-share .share-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  renderShareTab();
+}
+
+function renderShareTab() {
+  const s = shareState.status || {};
+  const tab = shareState.tab;
+  $('shareTable').hidden = tab !== 'shares';
+  $('sessTable').hidden = tab !== 'sessions';
+  $('fileTable').hidden = tab !== 'sessions';
+  $('diagTable').hidden = tab !== 'diag';
+  if (tab === 'shares') renderShares(s);
+  else if (tab === 'sessions') { renderSessions(s); renderOpenFiles(s); }
+  else renderDiag(s);
+}
+
+function sharePath(name) {
+  const ip = ((shareState.status && shareState.status.ipv4) || []).find(x => x.startsWith('192.') || x.startsWith('10.')) || ((shareState.status && shareState.status.ipv4) || [])[0] || '127.0.0.1';
+  return '\\\\' + ip + '\\' + name;
+}
+
+function renderShares(s) {
+  const box = $('shareRows');
+  box.innerHTML = '';
+  const shares = s.shares || [];
+  if (!shares.length) { box.innerHTML = '<div class="empty-tip">没有共享</div>'; return; }
+  const frag = document.createDocumentFragment();
+  shares.forEach(sh => {
+    const row = document.createElement('div');
+    row.className = 'sys-row share';
+
+    const nm = document.createElement('div');
+    nm.className = 'cell name';
+    nm.textContent = sh.name;
+    nm.title = sharePath(sh.name);
+    row.appendChild(nm);
+
+    const path = document.createElement('div');
+    path.className = 'cell path';
+    path.textContent = sh.path || '—';
+    path.title = sh.path || '';
+    row.appendChild(path);
+
+    const type = document.createElement('div');
+    type.className = 'cell';
+    const badge = document.createElement('span');
+    badge.className = 'share-badge' + (sh.hidden ? ' hid' : '');
+    badge.textContent = sh.hidden ? '隐藏 $' : '普通';
+    type.appendChild(badge);
+    row.appendChild(type);
+
+    const acl = document.createElement('div');
+    acl.className = 'cell acl';
+    acl.innerHTML = (sh.access || []).map(a => '<i>' + escapeHtml(a.account) + '</i>=' + a.right).join('<br>') || '—';
+    row.appendChild(acl);
+
+    const sess = document.createElement('div');
+    sess.className = 'cell muted';
+    sess.textContent = sh.users || 0;
+    row.appendChild(sess);
+
+    const act = document.createElement('div');
+    act.className = 'cell act';
+    act.appendChild(tinyBtn('复制路径', () => copySharePath(sh.name)));
+    act.appendChild(tinyBtn('打开', () => window.api.openPath(sh.path)));
+    if (!sh.hidden) act.appendChild(tinyBtn('删除', () => deleteShare(sh.name), true));
+    row.appendChild(act);
+
+    frag.appendChild(row);
+  });
+  box.appendChild(frag);
+}
+
+function renderSessions(s) {
+  const box = $('sessRows');
+  box.innerHTML = '';
+  const list = s.sessions || [];
+  if (!list.length) { box.innerHTML = '<div class="empty-tip">当前没有客户端连接（需要管理员权限才能看到）</div>'; return; }
+  const frag = document.createDocumentFragment();
+  list.forEach(x => {
+    const row = document.createElement('div');
+    row.className = 'sys-row sess';
+    [x.client || '—', x.user || '—', x.ip || '—', String(x.opens || 0), (x.secs || 0) + 's'].forEach((v, i) => {
+      const d = document.createElement('div');
+      d.className = 'cell' + (i > 1 ? ' muted' : '');
+      d.textContent = v;
+      row.appendChild(d);
+    });
+    const act = document.createElement('div');
+    act.className = 'cell act';
+    act.appendChild(tinyBtn('断开', () => closeSession(x.client), true));
+    row.appendChild(act);
+    frag.appendChild(row);
+  });
+  box.appendChild(frag);
+}
+
+function renderOpenFiles(s) {
+  const box = $('fileRows');
+  box.innerHTML = '';
+  const list = s.openFiles || [];
+  if (!list.length) { box.innerHTML = '<div class="empty-tip">没有打开的文件</div>'; return; }
+  const frag = document.createDocumentFragment();
+  list.forEach(f => {
+    const row = document.createElement('div');
+    row.className = 'sys-row file';
+    const p = document.createElement('div');
+    p.className = 'cell path';
+    p.textContent = f.path;
+    p.title = f.path;
+    row.appendChild(p);
+    [f.user || '—', f.client || '—'].forEach(v => {
+      const d = document.createElement('div'); d.className = 'cell muted'; d.textContent = v; row.appendChild(d);
+    });
+    const act = document.createElement('div');
+    act.className = 'cell act';
+    act.appendChild(tinyBtn('关闭', () => closeOpenFile(f.id), true));
+    row.appendChild(act);
+    frag.appendChild(row);
+  });
+  box.appendChild(frag);
+}
+
+function renderDiag(s) {
+  const box = $('diagRows');
+  box.innerHTML = '';
+  const checks = [];
+  const svc = (s.services || []).find(x => x.name === 'LanmanServer') || {};
+  checks.push({ name: '文件共享服务', ok: svc.status === 'Running', note: svc.status === 'Running' ? 'LanmanServer 运行中' : 'LanmanServer 未运行', fix: svc.status !== 'Running' ? 'service-start' : '' });
+  checks.push({ name: '445 端口监听', ok: s.port445 > 0, note: s.port445 > 0 ? '监听正常' : '没有监听，客户端会连不上', fix: '' });
+  const block = (s.blockRules || []);
+  checks.push({ name: '自定义 445 阻断', ok: block.length === 0, note: block.length ? '存在阻断规则（' + block.map(b => b.profile).join(',') + '），会影响共享' : '无自定义阻断', fix: block.length ? 'fix-common' : '' });
+  const allow = (s.allowRules || []).filter(r => r.enabled && /Private|Any/.test(r.profile));
+  checks.push({ name: '防火墙放行 SMB', ok: allow.length > 0, note: allow.length ? '专用/所有网络已放行' : 'SMB-In 规则未启用', fix: allow.length ? '' : 'fix-common' });
+  checks.push({ name: 'Guest 账户', ok: !s.guestEnabled, note: s.guestEnabled ? '已启用（不安全，且共享访问通常仍被拒）' : '已禁用（正确）', fix: '' });
+  checks.push({ name: 'SMBv1 协议', ok: !(s.server && s.server.smb1), note: s.server && s.server.smb1 ? '已启用：兼容老系统，但勒索风险高' : '已禁用', fix: '' });
+  const hidden = (s.shares || []).filter(x => x.hidden && !/\$$/.test('') );
+  checks.push({ name: '隐藏共享访问路径', ok: true, note: (s.shares || []).filter(x => x.hidden).map(x => sharePath(x.name)).join('  ') || '无', fix: '' });
+  const nets = (s.networks || []);
+  const isPublic = nets.some(n => n.category === 'Public');
+  checks.push({ name: '网络位置', ok: !isPublic, note: isPublic ? '存在“公用网络”，默认会限制共享' : '专用网络', fix: '' });
+
+  const frag = document.createDocumentFragment();
+  checks.forEach(c => {
+    const row = document.createElement('div');
+    row.className = 'sys-row diag';
+    const n = document.createElement('div'); n.className = 'cell'; n.textContent = c.name;
+    const st = document.createElement('div'); st.className = 'cell';
+    const dot = document.createElement('span');
+    dot.className = 'sec-dot ' + (c.ok ? 'on' : 'warn');
+    const txt = document.createElement('span'); txt.textContent = c.ok ? '正常' : '需处理'; txt.style.marginLeft = '6px';
+    st.append(dot, txt);
+    const note = document.createElement('div'); note.className = 'cell';
+    note.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:11.5px;color:#5b6b80';
+    const span = document.createElement('span'); span.textContent = c.note; span.style.flex = '1';
+    note.appendChild(span);
+    if (c.fix) note.appendChild(tinyBtn('修复', () => fixShare(c.fix)));
+    row.append(n, st, note);
+    frag.appendChild(row);
+  });
+  box.appendChild(frag);
+}
+
+function tinyBtn(label, fn, danger) {
+  const b = document.createElement('button');
+  b.className = 'btn ghost tiny' + (danger ? ' danger' : '');
+  b.textContent = label;
+  b.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
+  return b;
+}
+
+function escapeHtml(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+async function copySharePath(name) {
+  const p = sharePath(name);
+  const ok = await window.api.copyText(p);
+  toast(ok ? '已复制 ' + p : '复制失败', ok ? 'ok' : 'err');
+}
+
+async function newShare() {
+  const folder = window.prompt('要共享的本地目录（绝对路径）', 'H:\\');
+  if (!folder) return;
+  const name = window.prompt('共享名（不要带 $，隐藏共享请自行加在末尾）', folder.replace(/[\\/:*?"<>|]/g, '').split('\\').filter(Boolean).pop() || 'Share');
+  if (!name) return;
+  const group = window.prompt('授权给哪个账号或组', 'Everyone');
+  if (!group) return;
+  const level = (window.prompt('权限：read 或 change', 'change') || 'change').toLowerCase();
+  if (!window.confirm(`创建共享 ${name}\n目录：${folder}\n授权：${group} = ${level}\n\n继续？`)) return;
+  const r = await window.api.smbAction({ action: 'share-create', name, path: folder, group, level });
+  toast((r && r.msg) || '操作完成', r && r.ok ? 'ok' : 'err');
+  loadShare();
+}
+
+async function deleteShare(name) {
+  if (!window.confirm(`删除共享 ${name}？\n\n只删除共享映射，不会删本地文件。`)) return;
+  const r = await window.api.smbAction({ action: 'share-delete', name });
+  toast((r && r.msg) || '操作完成', r && r.ok ? 'ok' : 'err');
+  loadShare();
+}
+
+async function closeSession(client) {
+  if (!client) return;
+  if (!window.confirm(`断开 ${client} 的会话？对方未保存的写入可能丢失。`)) return;
+  const r = await window.api.smbAction({ action: 'session-close', client });
+  toast((r && r.msg) || '操作完成', r && r.ok ? 'ok' : 'err');
+  loadShare();
+}
+
+async function closeOpenFile(id) {
+  if (!window.confirm('关闭这个打开的文件？')) return;
+  const r = await window.api.smbAction({ action: 'file-close', id });
+  toast((r && r.msg) || '操作完成', r && r.ok ? 'ok' : 'err');
+  loadShare();
+}
+
+async function fixShare(action) {
+  const r = await window.api.smbAction({ action });
+  toast((r && r.msg) || '操作完成', r && r.ok ? 'ok' : 'err');
+  loadShare();
+}
+
+async function exportSharePerms() {
+  const ntfs = window.confirm('是否同时导出 NTFS 显式权限？\n\n确定=包含（较慢，默认递归 3 层）；取消=只导出共享与共享权限');
+  const r = await window.api.smbExport({ ntfs, depth: 3 });
+  if (!r || r.cancelled) return;
+  if (r.ok) toast(`已导出：${r.summary.shares} 个共享 / ${r.summary.groups} 个组 / ${r.summary.ntfs} 个目录 ACL`, 'ok');
+  else toast('导出失败：' + (r.msg || ''), 'err');
+}
+
+async function importSharePerms() {
+  const dry = window.confirm('先做一次“预演”看看会改什么？\n\n确定=预演（不改系统）；取消=直接执行');
+  const r = await window.api.smbImport({ dryRun: dry, mode: 'merge' });
+  if (!r || r.cancelled) return;
+  if (r.error) { toast('导入失败：' + r.error, 'err'); return; }
+  const s = `组新建 ${(r.groups.created || []).length} / 用户入组 ${(r.groups.membersAdded || []).length} / 共享新建 ${(r.shares.created || []).length} / 授权 ${(r.shares.granted || []).length} / NTFS ${(r.ntfs.applied || []).length}`;
+  toast((dry ? '预演：' : '已导入：') + s, r.ok ? 'ok' : 'err');
+  if (!dry) loadShare();
+}
+
+/* ---------------- 用户管理 ---------------- */
+const userState = { data: null, tab: 'users' };
+
+function initUsersView() { if (!userState.data) loadUsers(); else renderUsersAll(); }
+
+async function loadUsers() {
+  $('userRows').innerHTML = '<div class="empty-tip">读取中…</div>';
+  try {
+    const d = await window.api.usersStatus();
+    if (!d || d.error) { toast('读取用户失败：' + ((d && d.error) || ''), 'err'); return; }
+    userState.data = d;
+    renderUsersAll();
+  } catch (e) { toast('读取失败：' + e.message, 'err'); }
+}
+
+function switchUserTab(tab) {
+  userState.tab = tab;
+  document.querySelectorAll('#view-users .share-tab').forEach(b => b.classList.toggle('active', b.dataset.utab === tab));
+  renderUsersAll();
+}
+
+function renderUsersAll() {
+  const d = userState.data; if (!d) return;
+  $('uCount').textContent = (d.users || []).length;
+  $('gCount').textContent = (d.groups || []).length;
+  const isUsers = userState.tab === 'users';
+  $('userTable').hidden = !isUsers;
+  $('groupTable').hidden = isUsers;
+  if (isUsers) renderUsers(d); else renderGroups(d);
+}
+
+function renderUsers(d) {
+  const box = $('userRows'); box.innerHTML = '';
+  const frag = document.createDocumentFragment();
+  (d.users || []).forEach(u => {
+    const row = document.createElement('div'); row.className = 'sys-row user';
+    [u.name, u.full || '—'].forEach((v, i) => {
+      const c = document.createElement('div'); c.className = 'cell' + (i === 0 ? ' name' : ''); c.textContent = v; row.appendChild(c);
+    });
+    const st = document.createElement('div'); st.className = 'cell';
+    const dot = document.createElement('span'); dot.className = 'sec-dot ' + (u.enabled ? 'on' : 'off');
+    const txt = document.createElement('span'); txt.textContent = u.enabled ? '已启用' : '已禁用'; txt.style.marginLeft = '6px';
+    st.append(dot, txt); row.appendChild(st);
+    const g = document.createElement('div'); g.className = 'cell muted'; g.textContent = (u.groups || []).join(', ') || '—'; row.appendChild(g);
+    const l = document.createElement('div'); l.className = 'cell muted'; l.textContent = u.lastLogon || '—'; row.appendChild(l);
+    const act = document.createElement('div'); act.className = 'cell act';
+    act.appendChild(tinyBtn(u.enabled ? '禁用' : '启用', () => toggleUser(u)));
+    act.appendChild(tinyBtn('重置密码', () => resetUserPassword(u)));
+    if (u.name !== 'Administrator') act.appendChild(tinyBtn('删除', () => deleteUser(u), true));
+    row.appendChild(act);
+    frag.appendChild(row);
+  });
+  box.appendChild(frag);
+}
+
+function renderGroups(d) {
+  const box = $('groupRows'); box.innerHTML = '';
+  const frag = document.createDocumentFragment();
+  (d.groups || []).forEach(g => {
+    const row = document.createElement('div'); row.className = 'sys-row grp';
+    const n = document.createElement('div'); n.className = 'cell name'; n.textContent = g.name; row.appendChild(n);
+    const m = document.createElement('div'); m.className = 'cell muted'; m.textContent = (g.members || []).join(', ') || '—'; m.title = (g.members || []).join(', '); row.appendChild(m);
+    const desc = document.createElement('div'); desc.className = 'cell muted'; desc.textContent = g.desc || '—'; row.appendChild(desc);
+    frag.appendChild(row);
+  });
+  box.appendChild(frag);
+}
+
+async function toggleUser(u) {
+  const action = u.enabled ? 'disable' : 'enable';
+  if (!window.confirm(`${action === 'disable' ? '禁用' : '启用'}用户 ${u.name}？`)) return;
+  const r = await window.api.usersAction({ action, name: u.name });
+  toast((r && r.msg) || '操作完成', r && r.ok ? 'ok' : 'err');
+  loadUsers();
+}
+
+async function resetUserPassword(u) {
+  const pw = window.prompt(`为 ${u.name} 设置新密码`, '');
+  if (!pw) return;
+  const r = await window.api.usersAction({ action: 'set-password', name: u.name, password: pw });
+  toast((r && r.msg) || '操作完成', r && r.ok ? 'ok' : 'err');
+}
+
+async function deleteUser(u) {
+  if (!window.confirm(`删除用户 ${u.name}？\n\n该用户配置文件（C:\\Users\\${u.name}）不会自动删除。`)) return;
+  const r = await window.api.usersAction({ action: 'delete', name: u.name });
+  toast((r && r.msg) || '操作完成', r && r.ok ? 'ok' : 'err');
+  loadUsers();
+}
+
+async function newUser() {
+  const name = window.prompt('账号名（如 user10）', '');
+  if (!name) return;
+  const full = window.prompt('姓名（可选）', '') || '';
+  const pw = window.prompt('初始密码', '');
+  if (!pw) return;
+  const r = await window.api.usersAction({ action: 'create', name, full, password: pw, desc: '' });
+  toast((r && r.msg) || '操作完成', r && r.ok ? 'ok' : 'err');
+  loadUsers();
+}
+
+async function exportUsers() {
+  const r = await window.api.usersExport();
+  if (!r || r.cancelled) return;
+  if (r.ok) toast(`已导出 ${r.summary.users} 个用户 / ${r.summary.groups} 个组（不含密码）`, 'ok');
+  else toast('导出失败：' + (r.msg || ''), 'err');
+}
+
+async function importUsers() {
+  const pw = window.prompt('输入用于新建用户的初始密码\n\n（Windows 不允许导出密码，导入时必须给一个初始密码）', '');
+  if (!pw) return;
+  if (!window.confirm('开始导入？已存在的账号会跳过，只补组关系和缺失账号。')) return;
+  const r = await window.api.usersImport({ password: pw });
+  if (!r || r.cancelled) return;
+  if (r.error) { toast('导入失败：' + r.error, 'err'); return; }
+  toast(`导入完成：新建用户 ${(r.usersCreated || []).length}，新建组 ${(r.groupsCreated || []).length}，入组 ${(r.membersAdded || []).length}`, 'ok');
+  loadUsers();
+}
+
+/* ---------------- 凭据管理 ---------------- */
+const credState = { data: null };
+
+function initCredView() { if (!credState.data) loadCreds(); else renderCreds(); }
+
+async function loadCreds() {
+  $('credRows').innerHTML = '<div class="empty-tip">读取中…</div>';
+  try {
+    const d = await window.api.credStatus();
+    if (!d || d.error) { toast('读取凭据失败：' + ((d && d.error) || ''), 'err'); return; }
+    credState.data = d;
+    renderCreds();
+  } catch (e) { toast('读取失败：' + e.message, 'err'); }
+}
+
+function renderCreds() {
+  const d = credState.data; if (!d) return;
+  $('cCount').textContent = (d.items || []).length;
+  const box = $('credRows'); box.innerHTML = '';
+  if (!(d.items || []).length) { box.innerHTML = '<div class="empty-tip">没有凭据</div>'; return; }
+  const frag = document.createDocumentFragment();
+  (d.items || []).forEach(c => {
+    const row = document.createElement('div'); row.className = 'sys-row cred';
+    const t = document.createElement('div'); t.className = 'cell'; t.textContent = c.target; t.title = c.target; row.appendChild(t);
+    const u = document.createElement('div'); u.className = 'cell muted'; u.textContent = c.user || '—'; row.appendChild(u);
+    const ty = document.createElement('div'); ty.className = 'cell muted'; ty.textContent = c.type === 2 ? '域' : '普通'; row.appendChild(ty);
+    const pe = document.createElement('div'); pe.className = 'cell muted'; pe.textContent = c.persist === 1 ? '会话' : c.persist === 3 ? '企业' : '本机'; row.appendChild(pe);
+    const la = document.createElement('div'); la.className = 'cell muted'; la.textContent = c.last || '—'; row.appendChild(la);
+    const act = document.createElement('div'); act.className = 'cell act';
+    act.appendChild(tinyBtn('删除', () => deleteCred(c), true));
+    row.appendChild(act);
+    frag.appendChild(row);
+  });
+  box.appendChild(frag);
+}
+
+async function newCred() {
+  const target = window.prompt('目标名（如 git:https://github.com 或 服务器地址）', '');
+  if (!target) return;
+  const user = window.prompt('用户名', '') || '';
+  const secret = window.prompt('密码 / 令牌', '');
+  if (!secret) return;
+  const r = await window.api.credAction({ action: 'add', target, user, secret, persist: 'local' });
+  toast((r && r.msg) || '操作完成', r && r.ok ? 'ok' : 'err');
+  loadCreds();
+}
+
+async function deleteCred(c) {
+  if (!window.confirm(`删除凭据 ${c.target}？`)) return;
+  const r = await window.api.credAction({ action: 'delete', target: c.target, type: c.type });
+  toast((r && r.msg) || '操作完成', r && r.ok ? 'ok' : 'err');
+  loadCreds();
+}
+
+async function exportCreds() {
+  const pw = window.prompt('给导出文件设置一个口令（用于加密，务必记住）', '');
+  if (!pw) return;
+  const r = await window.api.credExport({ passphrase: pw });
+  if (!r || r.cancelled) return;
+  toast(r.ok ? '已加密导出凭据' : '导出失败：' + (r.msg || ''), r.ok ? 'ok' : 'err');
+}
+
+async function importCreds() {
+  const pw = window.prompt('输入导出时设置的口令', '');
+  if (!pw) return;
+  const r = await window.api.credImport({ passphrase: pw });
+  if (!r || r.cancelled) return;
+  if (r.error) { toast('导入失败：' + r.error, 'err'); return; }
+  toast(`导入完成：写入 ${(r.written || []).length}，失败 ${(r.failed || []).length}`, r.ok ? 'ok' : 'err');
+  loadCreds();
 }

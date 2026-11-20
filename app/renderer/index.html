@@ -77,6 +77,29 @@
           </svg>
           <span>系统</span>
         </button>
+        <button class="nav-item" data-view="share">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/>
+            <path d="M8.2 10.8 15.8 7.2M8.2 13.2l7.6 3.6"/>
+          </svg>
+          <span>共享</span>
+        </button>
+        <button class="nav-item" data-view="users">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c0-3 2.5-5 5.5-5s5.5 2 5.5 5"/>
+            <path d="M16 8.5a2.5 2.5 0 1 1 0 5"/><path d="M17.5 14.3c2 .6 3.5 2.3 3.5 4.7"/>
+          </svg>
+          <span>用户</span>
+        </button>
+        <button class="nav-item" data-view="cred">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="8" cy="12" r="4"/><path d="M12 12h9M17 12v3M20 12v2.5"/>
+          </svg>
+          <span>凭据</span>
+        </button>
         <button class="nav-item" data-view="settings">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
                stroke-linecap="round" stroke-linejoin="round">
@@ -88,7 +111,7 @@
       </nav>
 
       <div class="rail-foot">
-        <span class="pill subtle" id="verPill">v2.4.5</span>
+        <span class="pill subtle" id="verPill">v2.4.6</span>
       </div>
     </aside>
 
@@ -441,6 +464,89 @@
           </div>
         </section>
 
+        <!-- ============ 共享（SMB） ============ -->
+        <section class="view" id="view-share">
+          <div class="share-body">
+            <div class="share-cards">
+              <div class="share-card"><span>文件共享服务</span><b id="smbSvc">—</b><small id="smbSvcSub">—</small></div>
+              <div class="share-card"><span>445 端口 / 防火墙</span><b id="smbFw">—</b><small id="smbFwSub">—</small></div>
+              <div class="share-card"><span>SMB 协议</span><b id="smbProto">—</b><small id="smbProtoSub">—</small></div>
+              <div class="share-card"><span>网络位置</span><b id="smbNet">—</b><small id="smbNetSub">—</small></div>
+            </div>
+            <div class="share-tabs">
+              <button class="share-tab active" data-tab="shares">共享<span class="sys-tab-count" id="shareCount">—</span></button>
+              <button class="share-tab" data-tab="sessions">会话 / 打开的文件<span class="sys-tab-count" id="sessCount">—</span></button>
+              <button class="share-tab" data-tab="diag">诊断</button>
+              <div class="share-actions">
+                <button class="btn ghost small" id="btnSmbRefresh">刷新</button>
+                <button class="btn small" id="btnShareNew">新建共享</button>
+                <button class="btn ghost small" id="btnSmbExport">导出权限</button>
+                <button class="btn ghost small" id="btnSmbImport">导入权限</button>
+              </div>
+            </div>
+            <div class="sys-table" id="shareTable">
+              <div class="sys-thead share"><span>共享名</span><span>本地路径</span><span>类型</span><span>共享权限</span><span>会话</span><span class="act-col">操作</span></div>
+              <div class="sys-rows" id="shareRows"><div class="empty-tip">加载中…</div></div>
+            </div>
+            <div class="sys-table" id="sessTable" hidden>
+              <div class="sys-thead sess"><span>客户端</span><span>用户</span><span>IP</span><span>打开数</span><span>时长</span><span class="act-col">操作</span></div>
+              <div class="sys-rows" id="sessRows"><div class="empty-tip">加载中…</div></div>
+            </div>
+            <div class="sys-table" id="fileTable" hidden>
+              <div class="sys-thead file"><span>文件路径</span><span>用户</span><span>客户端</span><span class="act-col">操作</span></div>
+              <div class="sys-rows" id="fileRows"><div class="empty-tip">加载中…</div></div>
+            </div>
+            <div class="sys-table" id="diagTable" hidden>
+              <div class="sys-thead diag"><span>检查项</span><span>结果</span><span>说明 / 操作</span></div>
+              <div class="sys-rows" id="diagRows"><div class="empty-tip">加载中…</div></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ 用户管理 ============ -->
+        <section class="view" id="view-users">
+          <div class="share-body">
+            <div class="share-tabs">
+              <button class="share-tab active" data-utab="users">用户<span class="sys-tab-count" id="uCount">—</span></button>
+              <button class="share-tab" data-utab="groups">组<span class="sys-tab-count" id="gCount">—</span></button>
+              <div class="share-actions">
+                <button class="btn ghost small" id="btnUsersRefresh">刷新</button>
+                <button class="btn small" id="btnUserNew">新建用户</button>
+                <button class="btn ghost small" id="btnUsersExport">导出</button>
+                <button class="btn ghost small" id="btnUsersImport">导入</button>
+              </div>
+            </div>
+            <div class="sys-table" id="userTable">
+              <div class="sys-thead user"><span>账号</span><span>姓名</span><span>状态</span><span>所属组</span><span>上次登录</span><span class="act-col">操作</span></div>
+              <div class="sys-rows" id="userRows"><div class="empty-tip">加载中…</div></div>
+            </div>
+            <div class="sys-table" id="groupTable" hidden>
+              <div class="sys-thead grp"><span>组名</span><span>成员</span><span>说明</span></div>
+              <div class="sys-rows" id="groupRows"><div class="empty-tip">加载中…</div></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ 凭据管理 ============ -->
+        <section class="view" id="view-cred">
+          <div class="share-body">
+            <div class="share-tabs">
+              <button class="share-tab active">凭据<span class="sys-tab-count" id="cCount">—</span></button>
+              <div class="share-actions">
+                <button class="btn ghost small" id="btnCredRefresh">刷新</button>
+                <button class="btn small" id="btnCredNew">新建</button>
+                <button class="btn ghost small" id="btnCredExport">导出</button>
+                <button class="btn ghost small" id="btnCredImport">导入</button>
+              </div>
+            </div>
+            <div class="sys-table">
+              <div class="sys-thead cred"><span>目标</span><span>用户名</span><span>类型</span><span>持久性</span><span>更新时间</span><span class="act-col">操作</span></div>
+              <div class="sys-rows" id="credRows"><div class="empty-tip">加载中…</div></div>
+            </div>
+            <div class="hint" style="margin-top:8px">凭据导出包含密码：请填写口令加密导出；导入需要管理员权限。</div>
+          </div>
+        </section>
+
         <!-- ============ 设置 ============ -->
         <section class="view" id="view-settings">
           <div class="settings-body">
@@ -566,7 +672,7 @@
             <div class="set-group">
               <div class="set-group-title">关于</div>
               <div class="about-grid">
-                <div class="about-item"><span>版本</span><b id="aboutVer">2.4.5</b></div>
+                <div class="about-item"><span>版本</span><b id="aboutVer">2.4.6</b></div>
                 <div class="about-item"><span>构建时间</span><b id="aboutBuild">—</b></div>
                 <div class="about-item"><span>核心</span><b>Native C++ (Win32)</b></div>
                 <div class="about-item"><span>后端</span><b id="aboutCore">检测中…</b></div>
