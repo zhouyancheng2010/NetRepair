@@ -55,7 +55,7 @@ function switchView(name) {
   if (name === 'cred') initCredView();
   if (name === 'snapshot') initSnapshotView();
   if (name === 'startup') initStartupView();
-  if (name === 'chip') initChipView();
+  if (name === 'cap') initCapView();
 }
 
 /* ---------------- 网络修复 ---------------- */
@@ -694,10 +694,13 @@ function bindEvents() {
   $('btnShareNew').addEventListener('click', newShare);
   $('btnSmbTest').addEventListener('click', runSmbTest);
   $('btnPrnRefresh').addEventListener('click', () => { printerState.data = null; loadPrinters(); });
-  // 元器件
-  $('btnChipSearch').addEventListener('click', runChipSearch);
-  $('chipKeyword').addEventListener('keydown', (e) => { if (e.key === 'Enter') runChipSearch(); });
-  $('btnChipExport').addEventListener('click', exportChipCsv);
+  // 抓包
+  $('btnCapOpen').addEventListener('click', openCapture);
+  $('btnCapClose').addEventListener('click', () => window.api.capClose());
+  $('btnCapHar').addEventListener('click', exportHar);
+  $('btnCapDetailClose').addEventListener('click', () => { $('capDetail').hidden = true; });
+  document.querySelectorAll('#view-cap .share-tab').forEach(b => b.addEventListener('click', () => switchCapTab(b.dataset.ctab)));
+  window.api.onCapEvent(onCapEvent);
   $('btnPrnClearAll').addEventListener('click', clearAllPrinters);
   $('btnPrnSpooler').addEventListener('click', restartSpooler);
   $('btnSmbExport').addEventListener('click', exportSharePerms);
@@ -825,7 +828,7 @@ async function boot() {
   applySavedSysCols();
 
   const hash = (location.hash || '').replace('#', '');
-  const startView = ['network', 'nm', 'clean', 'big', 'bsod', 'audit', 'sys', 'share', 'users', 'cred', 'snapshot', 'startup', 'chip', 'settings'].includes(hash) ? hash : 'network';
+  const startView = ['network', 'nm', 'clean', 'big', 'bsod', 'audit', 'sys', 'share', 'users', 'cred', 'snapshot', 'startup', 'cap', 'settings'].includes(hash) ? hash : 'network';
   switchView(startView);
 
   if (state.settings.autoScan) {
@@ -2703,79 +2706,145 @@ async function setDefaultPrinter(name) {
 }
 
 
-/* ---------------- 元器件（接入 ChipLink 本地服务） ---------------- */
-const chipState = { results: [], sources: {}, loading: false, keyword: '', health: null };
+/* ---------------- 抓包 / 加密探针 ---------------- */
+const capState = { entries: [], probes: [], tab: 'req', selected: null, probeOn: true };
 
-function initChipView() {
-  if (!chipState.health) checkChipHealth();
+function initCapView() { renderCap(); }
+
+function switchCapTab(tab) {
+  capState.tab = tab;
+  document.querySelectorAll('#view-cap .share-tab').forEach(b => b.classList.toggle('active', b.dataset.ctab === tab));
+  renderCap();
 }
 
-async function checkChipHealth() {
-  const h = await window.api.chipHealth();
-  chipState.health = h;
-  const el = $('chipStatus');
-  if (h && h.ok) { el.textContent = '已连接 ' + (h.base || ''); el.style.color = '#0d8a5f'; }
-  else { el.textContent = '未连接（' + ((h && h.base) || '127.0.0.1:8765') + '）'; el.style.color = '#c0392f'; }
-  return h;
+function renderCap() {
+  $('capReqTable').hidden = capState.tab !== 'req';
+  $('capProbeTable').hidden = capState.tab !== 'probe';
+  $('capCount').textContent = capState.entries.length;
+  $('probeCount').textContent = capState.probes.length;
+  if (capState.tab === 'req') renderCapEntries(); else renderCapProbes();
 }
 
-async function runChipSearch() {
-  if (chipState.loading) return;
-  const keyword = $('chipKeyword').value.trim();
-  if (!keyword) { toast('请输入型号或关键词', 'err'); return; }
-  chipState.loading = true;
-  $('btnChipSearch').disabled = true;
-  $('chipRows').innerHTML = '<div class="empty-tip">查询中…</div>';
-  try {
-    const r = await window.api.chipSearch({ keyword, sources: $('chipSources').value.trim() });
-    if (r.error) {
-      const map = { ECONNREFUSED: 'ChipLink 服务未启动', TIMEOUT: '查询超时', BAD_JSON: '返回格式无法解析', EMPTY_KEYWORD: '请输入关键词' };
-      $('chipRows').innerHTML = '<div class="empty-tip">' + (map[r.error] || ('查询失败：' + r.error)) + '</div>';
-      toast(map[r.error] || ('查询失败：' + r.error), 'err');
-      return;
-    }
-    chipState.results = r.results || [];
-    chipState.sources = r.sources || {};
-    chipState.keyword = r.keyword || keyword;
-    renderChipResults();
-  } finally {
-    chipState.loading = false;
-    $('btnChipSearch').disabled = false;
+async function openCapture() {
+  const url = $('capUrl').value.trim();
+  if (!/^https?:\/\//i.test(url)) { toast('请输入 http(s) 地址', 'err'); return; }
+  if (!window.confirm('抓包会记录该窗口内的请求与页面加密调用。\n\n请确认：这是你拥有或已获书面授权的系统。继续？')) return;
+  capState.entries = []; capState.probes = [];
+  renderCap();
+  const r = await window.api.capOpen({ url, probe: $('capProbeOn').checked });
+  if (!r || !r.ok) { toast((r && r.msg) || '打开失败', 'err'); return; }
+  toast('已打开抓包窗口' + (r.probe ? '（已注入探针）' : ''), 'ok');
+}
+
+function onCapEvent(ev) {
+  if (!ev) return;
+  if (ev.kind === 'req') {
+    capState.entries.push({ id: ev.id, method: ev.method, url: ev.url, type: ev.type, postData: ev.postData, reqHeaders: ev.headers, status: '', mime: '', resHeaders: {}, body: '' });
+  } else if (ev.kind === 'res') {
+    const e = capState.entries.find(x => x.id === ev.id);
+    if (e) { e.status = ev.status; e.mime = ev.mime; e.resHeaders = ev.headers; }
+  } else if (ev.kind === 'body') {
+    const e = capState.entries.find(x => x.id === ev.id);
+    if (e) e.body = ev.body;
+  } else if (ev.kind === 'probe') {
+    capState.probes.push({ t: ev.t || Date.now(), type: ev.type, data: ev.data || {} });
+    if (capState.probes.length > 2000) capState.probes.shift();
+  } else if (ev.kind === 'closed') {
+    toast('抓包窗口已关闭', 'ok');
   }
+  if (document.getElementById('view-cap').classList.contains('active')) renderCap();
 }
 
-function renderChipResults() {
-  const box = $('chipRows'); box.innerHTML = '';
-  const list = chipState.results || [];
-  if (!list.length) { box.innerHTML = '<div class="empty-tip">没有结果</div>'; return; }
+function renderCapEntries() {
+  const box = $('capRows'); box.innerHTML = '';
+  if (!capState.entries.length) { box.innerHTML = '<div class="empty-tip">打开地址后，这里会实时出现请求</div>'; return; }
   const frag = document.createDocumentFragment();
-  list.forEach(it => {
-    const row = document.createElement('div'); row.className = 'sys-row chip';
-    const model = document.createElement('div'); model.className = 'cell name'; model.textContent = it.model || '—'; model.title = it.model || ''; row.appendChild(model);
-    [it.brand || '—', it.pkg || '—'].forEach(v => { const d = document.createElement('div'); d.className = 'cell muted'; d.textContent = v; row.appendChild(d); });
-    const stock = document.createElement('div'); stock.className = 'cell'; stock.textContent = (it.stock == null ? '—' : String(it.stock)); row.appendChild(stock);
-    const price = document.createElement('div'); price.className = 'cell'; price.textContent = (it.price == null ? '—' : '¥' + Number(it.price).toFixed(4)); row.appendChild(price);
-    const src = document.createElement('div'); src.className = 'cell muted'; src.textContent = it.source || '—'; row.appendChild(src);
-    const act = document.createElement('div'); act.className = 'cell act';
-    if (it.url) act.appendChild(tinyBtn('打开', () => window.api.openExternal(it.url)));
-    row.appendChild(act);
+  capState.entries.slice(-500).forEach(e => {
+    const row = document.createElement('div');
+    row.className = 'sys-row cap' + (capState.selected === e.id ? ' sel' : '');
+    const m = document.createElement('div'); m.className = 'cell'; m.textContent = e.method; row.appendChild(m);
+    const u = document.createElement('div'); u.className = 'cell'; u.textContent = e.url; u.title = e.url;
+    u.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+    row.appendChild(u);
+    const s = document.createElement('div'); s.className = 'cell'; s.textContent = e.status || '…'; row.appendChild(s);
+    const t = document.createElement('div'); t.className = 'cell muted'; t.textContent = e.mime || e.type || ''; row.appendChild(t);
+    const z = document.createElement('div'); z.className = 'cell muted'; z.textContent = e.body ? (e.body.length + ' B') : '—'; row.appendChild(z);
+    row.addEventListener('click', () => showCapDetail(e));
     frag.appendChild(row);
   });
   box.appendChild(frag);
 }
 
-function exportChipCsv() {
-  const list = chipState.results || [];
-  if (!list.length) { toast('没有可导出的结果', 'err'); return; }
-  const head = ['型号', '品牌', '封装', '库存', '价格', '来源', '链接'];
-  const rows = list.map(it => [it.model, it.brand, it.pkg, it.stock, it.price, it.source, it.url]
-    .map(v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"').join(','));
-  const csv = '\uFEFF' + head.join(',') + '\n' + rows.join('\n');
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = '元器件查询-' + (chipState.keyword || 'export') + '.csv';
-  document.body.appendChild(a); a.click(); document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-  toast('已导出 ' + list.length + ' 条', 'ok');
+function showCapDetail(e) {
+  capState.selected = e.id;
+  $('capDetail').hidden = false;
+  $('capDetailTitle').textContent = e.method + ' ' + e.url;
+  const parts = [];
+  parts.push('状态：' + (e.status || '—') + '　类型：' + (e.mime || e.type || '—'));
+  parts.push('\n[请求头]\n' + Object.entries(e.reqHeaders || {}).map(([k, v]) => k + ': ' + v).join('\n'));
+  if (e.postData) parts.push('\n[请求体]\n' + e.postData);
+  parts.push('\n[响应头]\n' + Object.entries(e.resHeaders || {}).map(([k, v]) => k + ': ' + v).join('\n'));
+  if (e.body) parts.push('\n[响应体]\n' + e.body.slice(0, 20000));
+  $('capDetailBody').textContent = parts.join('\n');
+  renderCapEntries();
+}
+
+function renderCapProbes() {
+  const box = $('capProbeRows'); box.innerHTML = '';
+  if (!capState.probes.length) { box.innerHTML = '<div class="empty-tip">探针会记录 fetch/XHR、WebCrypto、CryptoJS、JSEncrypt、sm-crypto、btoa/atob 的调用</div>'; return; }
+  const frag = document.createDocumentFragment();
+  capState.probes.slice(-500).forEach(p => {
+    const row = document.createElement('div'); row.className = 'sys-row probe';
+    const time = document.createElement('div'); time.className = 'cell muted';
+    time.textContent = new Date(p.t).toLocaleTimeString(); row.appendChild(time);
+    const type = document.createElement('div'); type.className = 'cell'; type.textContent = p.type; row.appendChild(type);
+    const alg = document.createElement('div'); alg.className = 'cell';
+    alg.textContent = [p.data.op, p.data.alg, p.data.algo && (p.data.algo.name || p.data.algo)].filter(Boolean).join(' / ') || '—';
+    row.appendChild(alg);
+    const inp = document.createElement('div'); inp.className = 'cell muted';
+    inp.textContent = String(p.data.input || p.data.body || p.data.url || p.data.data || '').slice(0, 200);
+    inp.title = inp.textContent; row.appendChild(inp);
+    const out = document.createElement('div'); out.className = 'cell muted';
+    out.textContent = String(p.data.output || p.data.result || '').slice(0, 200);
+    out.title = out.textContent; row.appendChild(out);
+    frag.appendChild(row);
+  });
+  box.appendChild(frag);
+}
+
+function exportHar() {
+  if (!capState.entries.length) { toast('还没有可导出的请求', 'err'); return; }
+  const entries = capState.entries.map(e => ({
+    startedDateTime: new Date().toISOString(),
+    time: 0,
+    request: {
+      method: e.method,
+      url: e.url,
+      httpVersion: 'HTTP/1.1',
+      headers: Object.entries(e.reqHeaders || {}).map(([name, value]) => ({ name, value: String(value) })),
+      queryString: [],
+      cookies: [],
+      headersSize: -1,
+      bodySize: e.postData ? e.postData.length : 0,
+      postData: e.postData ? { mimeType: 'application/json', text: e.postData } : undefined
+    },
+    response: {
+      status: Number(e.status) || 0,
+      statusText: '',
+      httpVersion: 'HTTP/1.1',
+      headers: Object.entries(e.resHeaders || {}).map(([name, value]) => ({ name, value: String(value) })),
+      cookies: [],
+      content: { size: (e.body || '').length, mimeType: e.mime || '', text: e.body || '' },
+      redirectURL: '',
+      headersSize: -1,
+      bodySize: (e.body || '').length
+    },
+    cache: {},
+    timings: { send: 0, wait: 0, receive: 0 }
+  }));
+  const har = { log: { version: '1.2', creator: { name: 'SafeCenter Capture', version: '1.0' }, entries } };
+  window.api.capExportHar(JSON.stringify(har)).then(r => {
+    if (r && r.ok) toast('已导出 HAR：' + r.file, 'ok');
+    else if (r && !r.cancelled) toast('导出失败：' + (r.msg || ''), 'err');
+  });
 }

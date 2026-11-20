@@ -115,13 +115,12 @@
           </svg>
           <span>启动项</span>
         </button>
-        <button class="nav-item" data-view="chip">
+        <button class="nav-item" data-view="cap">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
                stroke-linecap="round" stroke-linejoin="round">
-            <rect x="7" y="7" width="10" height="10" rx="1.5"/>
-            <path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/>
+            <path d="M4 16c3-6 5-6 8 0s5 6 8 0"/><circle cx="12" cy="6" r="1.6"/>
           </svg>
-          <span>元器件</span>
+          <span>抓包</span>
         </button>
         <button class="nav-item" data-view="settings">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
@@ -134,7 +133,7 @@
       </nav>
 
       <div class="rail-foot">
-        <span class="pill subtle" id="verPill">v2.4.11</span>
+        <span class="pill subtle" id="verPill">v2.4.13</span>
       </div>
     </aside>
 
@@ -650,26 +649,35 @@
           </div>
         </section>
 
-        <!-- ============ 元器件 ============ -->
-        <section class="view" id="view-chip">
+        <!-- ============ 抓包 / 加密探针 ============ -->
+        <section class="view" id="view-cap">
           <div class="share-body">
             <div class="share-tabs">
-              <button class="share-tab active">型号搜索</button>
+              <button class="share-tab active" data-ctab="req">请求<span class="sys-tab-count" id="capCount">0</span></button>
+              <button class="share-tab" data-ctab="probe">加密探针<span class="sys-tab-count" id="probeCount">0</span></button>
               <div class="share-actions">
-                <span class="hint" id="chipStatus" style="margin-right:8px">未连接</span>
-                <button class="btn ghost small" id="btnChipExport">导出 CSV</button>
+                <label class="cap-check"><input type="checkbox" id="capProbeOn" checked> 注入加密探针</label>
+                <button class="btn ghost small" id="btnCapClose">关闭窗口</button>
+                <button class="btn ghost small" id="btnCapHar">导出 HAR</button>
               </div>
             </div>
             <div class="share-test-form">
-              <input id="chipKeyword" class="inp" placeholder="输入型号 / 关键词，例如 STM32F103C8T6" />
-              <input id="chipSources" class="inp narrow" placeholder="来源（可选，逗号分隔）" />
-              <button class="btn small" id="btnChipSearch">搜索</button>
+              <input id="capUrl" class="inp" placeholder="要调试的地址（http/https，仅限你拥有或已获授权的系统）" />
+              <button class="btn small" id="btnCapOpen">打开并抓包</button>
             </div>
-            <div class="sys-table" id="chipTable">
-              <div class="sys-thead chip"><span>型号</span><span>品牌</span><span>封装</span><span>库存</span><span>价格</span><span>来源</span><span class="act-col">操作</span></div>
-              <div class="sys-rows" id="chipRows"><div class="empty-tip">输入型号后搜索；需要本机 ChipLink 服务（127.0.0.1:8765）在运行</div></div>
+            <div class="sys-table" id="capReqTable">
+              <div class="sys-thead cap"><span>方法</span><span>URL</span><span>状态</span><span>类型</span><span>大小</span></div>
+              <div class="sys-rows" id="capRows"><div class="empty-tip">打开地址后，这里会实时出现请求</div></div>
             </div>
-            <div class="hint" style="margin-top:8px">数据来自本机 ChipLink 服务；本模块只做展示与导出，不包含任何抓取或反爬逻辑。</div>
+            <div class="cap-detail" id="capDetail" hidden>
+              <div class="cap-detail-head"><span id="capDetailTitle">—</span><button class="btn ghost tiny" id="btnCapDetailClose">收起</button></div>
+              <pre id="capDetailBody"></pre>
+            </div>
+            <div class="sys-table" id="capProbeTable" hidden>
+              <div class="sys-thead probe"><span>时间</span><span>类型</span><span>算法 / 操作</span><span>输入</span><span>输出</span></div>
+              <div class="sys-rows" id="capProbeRows"><div class="empty-tip">探针会记录 fetch/XHR、WebCrypto、CryptoJS、JSEncrypt、sm-crypto、btoa/atob 的调用</div></div>
+            </div>
+            <div class="hint" style="margin-top:8px">说明：抓包走应用内嵌浏览器 + 调试协议，不需要安装根证书；只在地址栏打开的窗口内生效。请仅用于你拥有或已获书面授权的系统。</div>
           </div>
         </section>
 
@@ -798,7 +806,7 @@
             <div class="set-group">
               <div class="set-group-title">关于</div>
               <div class="about-grid">
-                <div class="about-item"><span>版本</span><b id="aboutVer">2.4.11</b></div>
+                <div class="about-item"><span>版本</span><b id="aboutVer">2.4.13</b></div>
                 <div class="about-item"><span>构建时间</span><b id="aboutBuild">—</b></div>
                 <div class="about-item"><span>核心</span><b>Native C++ (Win32)</b></div>
                 <div class="about-item"><span>后端</span><b id="aboutCore">检测中…</b></div>

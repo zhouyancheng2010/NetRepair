@@ -39,7 +39,8 @@ body {
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  padding: 46px 12px 14px;
+  padding: 40px 10px 10px;
+  min-height: 0;
   border-right: 1px solid var(--stroke);
   background: rgba(255, 255, 255, 0.72);
   backdrop-filter: blur(8px);
@@ -50,7 +51,7 @@ body {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 6px 18px;
+  padding: 0 4px 10px;
 }
 .rail-brand img {
   width: 34px; height: 34px;
@@ -61,19 +62,19 @@ body {
 .rail-title b { font-size: 14px; letter-spacing: .4px; color: #14243a; }
 .rail-title span { font-size: 9.5px; letter-spacing: 1.6px; color: var(--text-faint); text-transform: uppercase; }
 
-.rail-nav { display: flex; flex-direction: column; gap: 3px; }
+.rail-nav { display: flex; flex-direction: column; gap: 6px; margin: auto 0; padding: 4px 0; }
 
 .nav-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 9px 11px;
+  gap: 8px;
+  padding: 7px 9px;
   border: none;
-  border-radius: 10px;
+  border-radius: 9px;
   background: transparent;
   color: var(--text-dim);
   font-family: inherit;
-  font-size: 13.5px;
+  font-size: 13px;
   cursor: pointer;
   text-align: left;
   transition: background .16s, color .16s;
@@ -831,5 +832,15 @@ body.col-resizing * { cursor: col-resize !important; }
 .sys-thead.prn, .sys-row.prn { grid-template-columns: 190px minmax(150px,1fr) 110px 90px 60px 80px 190px; }
 .sys-row.prn { height: auto; min-height: 40px; padding-top: 6px; padding-bottom: 6px; }
 
-.sys-thead.chip, .sys-row.chip { grid-template-columns: minmax(150px,1.3fr) 110px 100px 80px 90px 110px 140px; }
-.sys-row.chip { height: auto; min-height: 40px; padding-top: 6px; padding-bottom: 6px; }
+
+.cap-check { display: flex; align-items: center; gap: 5px; font-size: 12px; color: #5b6b80; cursor: pointer; }
+.cap-check input { accent-color: #2e7cce; }
+.sys-thead.cap, .sys-row.cap { grid-template-columns: 60px minmax(240px,1fr) 60px 110px 80px; }
+.sys-thead.probe, .sys-row.probe { grid-template-columns: 80px 120px 170px minmax(160px,1fr) minmax(160px,1fr); }
+.sys-row.cap, .sys-row.probe { height: auto; min-height: 36px; padding-top: 5px; padding-bottom: 5px; font-size: 11.5px; }
+.sys-row.cap { cursor: pointer; }
+.sys-row.cap.sel { background: #eef4fb; }
+.cap-detail { border: 1px solid var(--stroke); border-radius: 10px; background: #fff; overflow: hidden; }
+.cap-detail-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 10px; background: #f5f9fe; font-size: 12px; color: #1b2c42; }
+.cap-detail pre { margin: 0; padding: 10px; max-height: 220px; overflow: auto; font-size: 11px; line-height: 1.5; color: #33475b; white-space: pre-wrap; word-break: break-all; }
+.btn.tiny { padding: 2px 8px; font-size: 11px; }

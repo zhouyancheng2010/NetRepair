@@ -1927,6 +1927,7 @@ static std::string BigFilesJson(unsigned long long minMB, int limit, std::wstrin
 
 struct HttpResult {
     bool ok = false;
+    DWORD err = 0;
     std::string body;
     DWORD status = 0;
     unsigned long long bytes = 0;
@@ -4555,6 +4556,7 @@ static std::string SvcCtlJson(const std::string& spec) {
 // ---------- 输出 ----------
 static std::string g_outPath;
 
+
 static void EmitJson(const std::string& s) {
     if (!g_outPath.empty()) {
         std::ofstream of(ToWide(g_outPath), std::ios::binary | std::ios::trunc);
@@ -4613,7 +4615,7 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     if (!args.empty() && args[0] == "--version") {
-        std::cout << "{\"version\":\"2.4.11\"}" << std::endl;
+        std::cout << "{\"version\":\"2.4.13\"}" << std::endl;
         WSACleanup();
         return 0;
     }

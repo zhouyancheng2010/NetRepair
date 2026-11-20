@@ -74,9 +74,9 @@ function createWindow() {
   const area = screen.getPrimaryDisplay().workArea;
   const saved = readSettings().windowBounds || {};
   const maxW = Math.max(900, area.width - 40);
-  const maxH = Math.max(600, area.height - 40);
-  const width = Math.min(Math.max(900, Number.isInteger(saved.width) ? saved.width : 960), maxW);
-  const height = Math.min(Math.max(600, Number.isInteger(saved.height) ? saved.height : 640), maxH);
+  const maxH = Math.max(680, area.height - 40);
+  const width = Math.min(Math.max(980, Number.isInteger(saved.width) ? saved.width : 1120), maxW);
+  const height = Math.min(Math.max(700, Number.isInteger(saved.height) ? saved.height : 720), maxH);
 
   let x = Number.isInteger(saved.x) ? saved.x : Math.round(area.x + (area.width - width) / 2);
   let y = Number.isInteger(saved.y) ? saved.y : Math.round(area.y + (area.height - height) / 2);
@@ -89,8 +89,8 @@ function createWindow() {
     height,
     x,
     y,
-    minWidth: 900,
-    minHeight: 600,
+    minWidth: 980,
+    minHeight: 700,
     backgroundColor: '#f7fafd',
     title: '安全卫士',
     icon: path.join(__dirname, 'icon.ico'),
@@ -769,50 +769,100 @@ ipcMain.handle('smbAction', async (event, req) => {
   return r;
 });
 
-/* ---------------- 元器件（接入 ChipLink 本地服务） ---------------- */
-function chipApiBase() {
-  try {
-    const s = readSettings();
-    if (s && s.chipApiBase) return String(s.chipApiBase).replace(/\/$/, '');
-  } catch (e) {}
-  return 'http://127.0.0.1:8765';
+/* ---------------- 抓包 / 加密探针（内嵌浏览器 + CDP） ---------------- */
+let capWin = null;
+const capBodies = new Map();
+
+function capProbeSource() {
+  try { return fs.readFileSync(path.join(__dirname, 'cap', 'probe.js'), 'utf8'); } catch (e) { return ''; }
 }
 
-function chipGet(path) {
-  return new Promise((resolve) => {
-    let url;
-    try { url = new URL(chipApiBase() + path); } catch (e) { return resolve({ error: 'BAD_BASE' }); }
-    const req = http.get({ host: url.hostname, port: url.port || 80, path: url.pathname + url.search, timeout: 20000 }, (res) => {
-      let data = '';
-      res.setEncoding('utf8');
-      res.on('data', (c) => { if (data.length < 4 * 1024 * 1024) data += c; });
-      res.on('end', () => {
-        try { resolve({ status: res.statusCode, json: JSON.parse(data) }); }
-        catch (e) { resolve({ status: res.statusCode, error: 'BAD_JSON', raw: data.slice(0, 200) }); }
-      });
-    });
-    req.on('timeout', () => { req.destroy(); resolve({ error: 'TIMEOUT' }); });
-    req.on('error', (e) => resolve({ error: e.code || e.message }));
+function capSend(payload) {
+  try { if (win && !win.isDestroyed()) win.webContents.send('cap-event', payload); } catch (e) {}
+}
+
+ipcMain.handle('capOpen', async (event, opts) => {
+  const o = opts || {};
+  const url = String(o.url || '').trim();
+  if (!/^https?:\/\//i.test(url)) return { ok: false, msg: '请输入 http(s) 地址' };
+  const useProbe = !!o.probe;
+  if (capWin && !capWin.isDestroyed()) { try { capWin.destroy(); } catch (e) {} capWin = null; }
+  capBodies.clear();
+  capWin = new BrowserWindow({
+    width: 1180, height: 820, title: '抓包 - ' + url,
+    webPreferences: { contextIsolation: true, nodeIntegration: false }
   });
-}
-
-ipcMain.handle('chipHealth', async () => {
-  const r = await chipGet('/api/health');
-  if (r.error) return { ok: false, error: r.error, base: chipApiBase() };
-  return { ok: r.status === 200, status: r.status, base: chipApiBase(), data: r.json };
+  capWin.setMenuBarVisibility(false);
+  const attachAndEnable = async () => {
+    try { if (!capWin.webContents.debugger.isAttached()) capWin.webContents.debugger.attach('1.3'); }
+    catch (e) { logLine('ERROR', 'cap attach failed: ' + e.message); return false; }
+    try {
+      await capWin.webContents.debugger.sendCommand('Page.enable');
+      await capWin.webContents.debugger.sendCommand('Runtime.enable');
+      await capWin.webContents.debugger.sendCommand('Network.enable', { maxTotalBufferSize: 16 * 1024 * 1024, maxResourceBufferSize: 4 * 1024 * 1024 });
+      const src = useProbe ? capProbeSource() : '';
+      if (src) await capWin.webContents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: src });
+      return true;
+    } catch (e) { logLine('ERROR', 'cap enable failed: ' + e.message); return false; }
+  };
+  const dbg = capWin.webContents.debugger;
+  const deferredAttach = true;  // 加载完成后再附加，避免 target closed
+  if ((o.mode || '') === 'plain') { capWin.loadURL(url); return { ok: true, plain: true, id: capWin.id }; }
+  dbg.on('message', async (evt, method, params) => {
+    if (method === 'Network.requestWillBeSent') {
+      const r = params.request || {};
+      capSend({ kind: 'req', id: params.requestId, method: r.method, url: r.url, type: params.type,
+        postData: r.postData || '', headers: r.headers || {}, ts: Date.now() });
+    } else if (method === 'Network.responseReceived') {
+      const r = params.response || {};
+      capSend({ kind: 'res', id: params.requestId, status: r.status, mime: r.mimeType || '', headers: r.headers || {} });
+    } else if (method === 'Network.loadingFinished') {
+      try {
+        const body = await dbg.sendCommand('Network.getResponseBody', { requestId: params.requestId });
+        const text = body.base64Encoded ? Buffer.from(body.body, 'base64').toString('utf8') : body.body;
+        capBodies.set(params.requestId, text.slice(0, 200 * 1024));
+        capSend({ kind: 'body', id: params.requestId, body: text.slice(0, 200 * 1024) });
+      } catch (e) {}
+    } else if (method === 'Runtime.consoleAPICalled') {
+      const args = params.args || [];
+      const first = args[0] && args[0].value;
+      if (typeof first === 'string' && first.startsWith('__PROBE__')) {
+        try {
+          const data = JSON.parse(first.slice(9));
+          capSend({ kind: 'probe', type: data.type, data: data.data, t: data.t });
+        } catch (e) {}
+      }
+    }
+  });
+  capWin.webContents.once('did-finish-load', async () => {
+    const ok = await attachAndEnable();
+    if (ok && useProbe) { try { capWin.webContents.reload(); } catch (e) {} }
+    capSend({ kind: 'attached', ok, probe: useProbe });
+    logLine('INFO', 'cap attached=' + ok + ' probe=' + useProbe);
+  });
+  capWin.loadURL(url);
+  capWin.on('closed', () => { logLine('INFO', 'cap win closed'); capWin = null; capSend({ kind: 'closed' }); });
+  capWin.webContents.on('render-process-gone', (e, d) => logLine('ERROR', 'cap render gone: ' + JSON.stringify(d)));
+  capWin.webContents.on('did-fail-load', (e, code, desc) => logLine('ERROR', 'cap load fail ' + code + ' ' + desc));
+  return { ok: true, probe: useProbe };
 });
 
-ipcMain.handle('chipSearch', async (event, req) => {
-  const keyword = String((req || {}).keyword || '').trim();
-  if (!keyword) return { error: 'EMPTY_KEYWORD' };
-  const sources = String((req || {}).sources || '').trim();
-  let path = '/api/search?keyword=' + encodeURIComponent(keyword);
-  if (sources) path += '&sources=' + encodeURIComponent(sources);
-  const r = await chipGet(path);
-  if (r.error) return { error: r.error };
-  if (r.status !== 200) return { error: 'HTTP_' + r.status, detail: r.raw || '' };
-  logLine('INFO', 'chipSearch ' + keyword + ' -> ' + ((r.json.results || []).length) + ' 条');
-  return r.json;
+ipcMain.handle('capClose', async () => {
+  if (capWin && !capWin.isDestroyed()) { try { capWin.destroy(); } catch (e) {} }
+  capWin = null;
+  return { ok: true };
+});
+
+ipcMain.handle('capExportHar', async (event, har) => {
+  const r = await dialog.showSaveDialog(win, {
+    title: '导出 HAR',
+    defaultPath: path.join(app.getPath('documents'), 'capture-' + Date.now() + '.har'),
+    filters: [{ name: 'HAR', extensions: ['har', 'json'] }]
+  });
+  if (r.canceled || !r.filePath) return { ok: false, cancelled: true };
+  try { fs.writeFileSync(r.filePath, typeof har === 'string' ? har : JSON.stringify(har, null, 2), 'utf8'); }
+  catch (e) { return { ok: false, msg: e.message }; }
+  return { ok: true, file: r.filePath };
 });
 
 ipcMain.handle('printerStatus', async () => runPSJson('printer.ps1', ['-Mode', 'status'], false));
