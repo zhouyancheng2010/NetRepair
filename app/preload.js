@@ -102,6 +102,8 @@ contextBridge.exposeInMainWorld('api', {
   credAction: (req) => ipcRenderer.invoke('credAction', req),
   credExport: (opts) => ipcRenderer.invoke('credExport', opts),
   credImport: (opts) => ipcRenderer.invoke('credImport', opts),
+  chipHealth: () => ipcRenderer.invoke('chipHealth'),
+  chipSearch: (req) => ipcRenderer.invoke('chipSearch', req),
   printerStatus: () => ipcRenderer.invoke('printerStatus'),
   printerAction: (req) => ipcRenderer.invoke('printerAction', req),
   startupStatus: () => ipcRenderer.invoke('startupStatus'),
@@ -110,6 +112,7 @@ contextBridge.exposeInMainWorld('api', {
   snapshotImport: (opts) => ipcRenderer.invoke('snapshotImport', opts),
   copyText: (t) => ipcRenderer.invoke('copyText', t),
   openPath: (p) => ipcRenderer.invoke('openPath', p),
+  openExternal: (u) => ipcRenderer.invoke('openExternal', u),
 
   openLogs: () => ipcRenderer.invoke('openLogs'),
   openHosts: () => ipcRenderer.invoke('openHosts'),

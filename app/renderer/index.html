@@ -115,6 +115,14 @@
           </svg>
           <span>启动项</span>
         </button>
+        <button class="nav-item" data-view="chip">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round" stroke-linejoin="round">
+            <rect x="7" y="7" width="10" height="10" rx="1.5"/>
+            <path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/>
+          </svg>
+          <span>元器件</span>
+        </button>
         <button class="nav-item" data-view="settings">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
                stroke-linecap="round" stroke-linejoin="round">
@@ -126,7 +134,7 @@
       </nav>
 
       <div class="rail-foot">
-        <span class="pill subtle" id="verPill">v2.4.10</span>
+        <span class="pill subtle" id="verPill">v2.4.11</span>
       </div>
     </aside>
 
@@ -642,6 +650,29 @@
           </div>
         </section>
 
+        <!-- ============ 元器件 ============ -->
+        <section class="view" id="view-chip">
+          <div class="share-body">
+            <div class="share-tabs">
+              <button class="share-tab active">型号搜索</button>
+              <div class="share-actions">
+                <span class="hint" id="chipStatus" style="margin-right:8px">未连接</span>
+                <button class="btn ghost small" id="btnChipExport">导出 CSV</button>
+              </div>
+            </div>
+            <div class="share-test-form">
+              <input id="chipKeyword" class="inp" placeholder="输入型号 / 关键词，例如 STM32F103C8T6" />
+              <input id="chipSources" class="inp narrow" placeholder="来源（可选，逗号分隔）" />
+              <button class="btn small" id="btnChipSearch">搜索</button>
+            </div>
+            <div class="sys-table" id="chipTable">
+              <div class="sys-thead chip"><span>型号</span><span>品牌</span><span>封装</span><span>库存</span><span>价格</span><span>来源</span><span class="act-col">操作</span></div>
+              <div class="sys-rows" id="chipRows"><div class="empty-tip">输入型号后搜索；需要本机 ChipLink 服务（127.0.0.1:8765）在运行</div></div>
+            </div>
+            <div class="hint" style="margin-top:8px">数据来自本机 ChipLink 服务；本模块只做展示与导出，不包含任何抓取或反爬逻辑。</div>
+          </div>
+        </section>
+
         <!-- ============ 设置 ============ -->
         <section class="view" id="view-settings">
           <div class="settings-body">
@@ -767,7 +798,7 @@
             <div class="set-group">
               <div class="set-group-title">关于</div>
               <div class="about-grid">
-                <div class="about-item"><span>版本</span><b id="aboutVer">2.4.10</b></div>
+                <div class="about-item"><span>版本</span><b id="aboutVer">2.4.11</b></div>
                 <div class="about-item"><span>构建时间</span><b id="aboutBuild">—</b></div>
                 <div class="about-item"><span>核心</span><b>Native C++ (Win32)</b></div>
                 <div class="about-item"><span>后端</span><b id="aboutCore">检测中…</b></div>

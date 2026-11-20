@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, shell, Tray, Menu, nativeImage, screen, dia
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const http = require('http');
 const { spawn, spawnSync } = require('child_process');
 
 const EXE_NAME = 'NetRepair.exe';
@@ -766,6 +767,52 @@ ipcMain.handle('smbAction', async (event, req) => {
   try { fs.unlinkSync(rf); } catch (e) {}
   auditSys('smb', String((req || {}).action || ''), { ok: !!(r && r.ok), error: (r && r.msg) || '', name: String((req || {}).name || (req || {}).target || '') });
   return r;
+});
+
+/* ---------------- 元器件（接入 ChipLink 本地服务） ---------------- */
+function chipApiBase() {
+  try {
+    const s = readSettings();
+    if (s && s.chipApiBase) return String(s.chipApiBase).replace(/\/$/, '');
+  } catch (e) {}
+  return 'http://127.0.0.1:8765';
+}
+
+function chipGet(path) {
+  return new Promise((resolve) => {
+    let url;
+    try { url = new URL(chipApiBase() + path); } catch (e) { return resolve({ error: 'BAD_BASE' }); }
+    const req = http.get({ host: url.hostname, port: url.port || 80, path: url.pathname + url.search, timeout: 20000 }, (res) => {
+      let data = '';
+      res.setEncoding('utf8');
+      res.on('data', (c) => { if (data.length < 4 * 1024 * 1024) data += c; });
+      res.on('end', () => {
+        try { resolve({ status: res.statusCode, json: JSON.parse(data) }); }
+        catch (e) { resolve({ status: res.statusCode, error: 'BAD_JSON', raw: data.slice(0, 200) }); }
+      });
+    });
+    req.on('timeout', () => { req.destroy(); resolve({ error: 'TIMEOUT' }); });
+    req.on('error', (e) => resolve({ error: e.code || e.message }));
+  });
+}
+
+ipcMain.handle('chipHealth', async () => {
+  const r = await chipGet('/api/health');
+  if (r.error) return { ok: false, error: r.error, base: chipApiBase() };
+  return { ok: r.status === 200, status: r.status, base: chipApiBase(), data: r.json };
+});
+
+ipcMain.handle('chipSearch', async (event, req) => {
+  const keyword = String((req || {}).keyword || '').trim();
+  if (!keyword) return { error: 'EMPTY_KEYWORD' };
+  const sources = String((req || {}).sources || '').trim();
+  let path = '/api/search?keyword=' + encodeURIComponent(keyword);
+  if (sources) path += '&sources=' + encodeURIComponent(sources);
+  const r = await chipGet(path);
+  if (r.error) return { error: r.error };
+  if (r.status !== 200) return { error: 'HTTP_' + r.status, detail: r.raw || '' };
+  logLine('INFO', 'chipSearch ' + keyword + ' -> ' + ((r.json.results || []).length) + ' 条');
+  return r.json;
 });
 
 ipcMain.handle('printerStatus', async () => runPSJson('printer.ps1', ['-Mode', 'status'], false));

@@ -55,6 +55,7 @@ function switchView(name) {
   if (name === 'cred') initCredView();
   if (name === 'snapshot') initSnapshotView();
   if (name === 'startup') initStartupView();
+  if (name === 'chip') initChipView();
 }
 
 /* ---------------- 网络修复 ---------------- */
@@ -693,6 +694,10 @@ function bindEvents() {
   $('btnShareNew').addEventListener('click', newShare);
   $('btnSmbTest').addEventListener('click', runSmbTest);
   $('btnPrnRefresh').addEventListener('click', () => { printerState.data = null; loadPrinters(); });
+  // 元器件
+  $('btnChipSearch').addEventListener('click', runChipSearch);
+  $('chipKeyword').addEventListener('keydown', (e) => { if (e.key === 'Enter') runChipSearch(); });
+  $('btnChipExport').addEventListener('click', exportChipCsv);
   $('btnPrnClearAll').addEventListener('click', clearAllPrinters);
   $('btnPrnSpooler').addEventListener('click', restartSpooler);
   $('btnSmbExport').addEventListener('click', exportSharePerms);
@@ -820,7 +825,7 @@ async function boot() {
   applySavedSysCols();
 
   const hash = (location.hash || '').replace('#', '');
-  const startView = ['network', 'nm', 'clean', 'big', 'bsod', 'audit', 'sys', 'share', 'users', 'cred', 'snapshot', 'startup', 'settings'].includes(hash) ? hash : 'network';
+  const startView = ['network', 'nm', 'clean', 'big', 'bsod', 'audit', 'sys', 'share', 'users', 'cred', 'snapshot', 'startup', 'chip', 'settings'].includes(hash) ? hash : 'network';
   switchView(startView);
 
   if (state.settings.autoScan) {
@@ -2695,4 +2700,82 @@ async function restartSpooler() {
 
 async function setDefaultPrinter(name) {
   printerAction({ action: 'set-default', name });
+}
+
+
+/* ---------------- 元器件（接入 ChipLink 本地服务） ---------------- */
+const chipState = { results: [], sources: {}, loading: false, keyword: '', health: null };
+
+function initChipView() {
+  if (!chipState.health) checkChipHealth();
+}
+
+async function checkChipHealth() {
+  const h = await window.api.chipHealth();
+  chipState.health = h;
+  const el = $('chipStatus');
+  if (h && h.ok) { el.textContent = '已连接 ' + (h.base || ''); el.style.color = '#0d8a5f'; }
+  else { el.textContent = '未连接（' + ((h && h.base) || '127.0.0.1:8765') + '）'; el.style.color = '#c0392f'; }
+  return h;
+}
+
+async function runChipSearch() {
+  if (chipState.loading) return;
+  const keyword = $('chipKeyword').value.trim();
+  if (!keyword) { toast('请输入型号或关键词', 'err'); return; }
+  chipState.loading = true;
+  $('btnChipSearch').disabled = true;
+  $('chipRows').innerHTML = '<div class="empty-tip">查询中…</div>';
+  try {
+    const r = await window.api.chipSearch({ keyword, sources: $('chipSources').value.trim() });
+    if (r.error) {
+      const map = { ECONNREFUSED: 'ChipLink 服务未启动', TIMEOUT: '查询超时', BAD_JSON: '返回格式无法解析', EMPTY_KEYWORD: '请输入关键词' };
+      $('chipRows').innerHTML = '<div class="empty-tip">' + (map[r.error] || ('查询失败：' + r.error)) + '</div>';
+      toast(map[r.error] || ('查询失败：' + r.error), 'err');
+      return;
+    }
+    chipState.results = r.results || [];
+    chipState.sources = r.sources || {};
+    chipState.keyword = r.keyword || keyword;
+    renderChipResults();
+  } finally {
+    chipState.loading = false;
+    $('btnChipSearch').disabled = false;
+  }
+}
+
+function renderChipResults() {
+  const box = $('chipRows'); box.innerHTML = '';
+  const list = chipState.results || [];
+  if (!list.length) { box.innerHTML = '<div class="empty-tip">没有结果</div>'; return; }
+  const frag = document.createDocumentFragment();
+  list.forEach(it => {
+    const row = document.createElement('div'); row.className = 'sys-row chip';
+    const model = document.createElement('div'); model.className = 'cell name'; model.textContent = it.model || '—'; model.title = it.model || ''; row.appendChild(model);
+    [it.brand || '—', it.pkg || '—'].forEach(v => { const d = document.createElement('div'); d.className = 'cell muted'; d.textContent = v; row.appendChild(d); });
+    const stock = document.createElement('div'); stock.className = 'cell'; stock.textContent = (it.stock == null ? '—' : String(it.stock)); row.appendChild(stock);
+    const price = document.createElement('div'); price.className = 'cell'; price.textContent = (it.price == null ? '—' : '¥' + Number(it.price).toFixed(4)); row.appendChild(price);
+    const src = document.createElement('div'); src.className = 'cell muted'; src.textContent = it.source || '—'; row.appendChild(src);
+    const act = document.createElement('div'); act.className = 'cell act';
+    if (it.url) act.appendChild(tinyBtn('打开', () => window.api.openExternal(it.url)));
+    row.appendChild(act);
+    frag.appendChild(row);
+  });
+  box.appendChild(frag);
+}
+
+function exportChipCsv() {
+  const list = chipState.results || [];
+  if (!list.length) { toast('没有可导出的结果', 'err'); return; }
+  const head = ['型号', '品牌', '封装', '库存', '价格', '来源', '链接'];
+  const rows = list.map(it => [it.model, it.brand, it.pkg, it.stock, it.price, it.source, it.url]
+    .map(v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"').join(','));
+  const csv = '\uFEFF' + head.join(',') + '\n' + rows.join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = '元器件查询-' + (chipState.keyword || 'export') + '.csv';
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  toast('已导出 ' + list.length + ' 条', 'ok');
 }
