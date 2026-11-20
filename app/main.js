@@ -768,6 +768,13 @@ ipcMain.handle('smbAction', async (event, req) => {
   return r;
 });
 
+ipcMain.handle('smbTest', async (event, req) => {
+  const rf = writeReq(req || {});
+  const r = await runPSJson('smb-test.ps1', ['-Json', rf], false);
+  try { fs.unlinkSync(rf); } catch (e) {}
+  return r;
+});
+
 ipcMain.handle('smbExport', async (event, opts) => {
   const o = opts || {};
   const r = await dialog.showSaveDialog(win, {
@@ -832,6 +839,31 @@ ipcMain.handle('usersExport', async () => {
     summary = { users: (d.users || []).length, groups: (d.groups || []).length };
   } catch (e) {}
   return { ok: true, file: r.filePath, summary, note: '密码不会导出（Windows 不提供读取），导入时需提供初始密码' };
+});
+
+ipcMain.handle('usersImportCsv', async (event, opts) => {
+  const o = opts || {};
+  let file = o.file;
+  if (!file) {
+    const r = await dialog.showOpenDialog(win, {
+      title: '选择用户表格（CSV）',
+      filters: [{ name: 'CSV', extensions: ['csv', 'txt'] }],
+      properties: ['openFile']
+    });
+    if (r.canceled || !r.filePaths.length) return { ok: false, cancelled: true };
+    return { ok: true, file: r.filePaths[0], stage: 'picked' };
+  }
+  const rf = writeReq({
+    password: String(o.password || ''),
+    group: String(o.group || ''),
+    dryRun: !!o.dryRun,
+    bypassPolicy: !!o.bypassPolicy,
+    pwdNeverExpire: o.pwdNeverExpire !== false
+  });
+  const res = await runPSJson('users.ps1', ['-Mode', 'import-csv', '-In', file, '-Json', rf], !o.dryRun);
+  try { fs.unlinkSync(rf); } catch (e) {}
+  auditSys('user-csv', path.basename(file), { ok: !!(res && res.ok), name: o.dryRun ? 'dry-run' : 'apply' });
+  return Object.assign({ file }, res || {});
 });
 
 ipcMain.handle('usersImport', async (event, opts) => {

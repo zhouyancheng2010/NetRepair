@@ -84,6 +84,64 @@ try {
       }
       $res | ConvertTo-Json -Depth 5 -Compress | Out-File -FilePath $Out -Encoding utf8
     }
+    'import-csv' {
+      # 兼容 Excel 导出的 CSV：列名 序号/姓名/账号/密码/电脑名称/备注，或英文表头
+      $reqCsv = if ($Json) { Get-Content -LiteralPath $Json -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
+      $dry = $false; $defPw = ''; $group = ''; $pwdNever = $true
+      $bypass = $false
+      if ($reqCsv) { $dry = [bool]$reqCsv.dryRun; $defPw = [string]$reqCsv.password; $group = [string]$reqCsv.group; if ($null -ne $reqCsv.pwdNeverExpire) { $pwdNever = [bool]$reqCsv.pwdNeverExpire }; $bypass = [bool]$reqCsv.bypassPolicy }
+      $raw = [System.IO.File]::ReadAllBytes($In)
+      $utf8 = [System.Text.Encoding]::UTF8.GetString($raw)
+      if ($utf8.IndexOf([char]0xFFFD) -ge 0) { $text = [System.Text.Encoding]::GetEncoding(936).GetString($raw) } else { $text = $utf8.TrimStart([char]0xFEFF) }
+      $rows = @($text | ConvertFrom-Csv)
+      $res = [ordered]@{ ok = $true; dryRun = $dry; created = @(); skipped = @(); failed = @(); rows = $rows.Count }
+      if (-not $rows.Count) { throw 'CSV 没有数据行' }
+      $props = @($rows[0].PSObject.Properties.Name)
+      $acctCol = ($props | Where-Object { $_ -match '账号|帐号|账户|Account|User' } | Select-Object -First 1)
+      $nameCol = ($props | Where-Object { $_ -match '姓名|名字|Name' } | Select-Object -First 1)
+      $pwCol = ($props | Where-Object { $_ -match '密码|Password|Pwd' } | Select-Object -First 1)
+      $noteCol = ($props | Where-Object { $_ -match '备注|说明|Note|Remark' } | Select-Object -First 1)
+      $pcCol = ($props | Where-Object { $_ -match '电脑|计算机|Computer|PC' } | Select-Object -First 1)
+      if (-not $acctCol) {
+        if ($props.Count -ge 3) { $nameCol = $props[1]; $acctCol = $props[2]; if ($props.Count -ge 4) { $pwCol = $props[3] } }
+        else { throw 'CSV 至少需要 姓名、账号 两列' }
+      }
+      $policyOld = $null
+      if ($bypass -and -not $dry) {
+        # net accounts 的输出语言随提权上下文变化，这里用多标签正则兜底
+        $accOut = ((net accounts 2>&1) -join "`n")
+        foreach ($pat in @('Minimum password length[^0-9]*(\d+)', '密码最小长度[^0-9]*(\d+)', '最小密码长度[^0-9]*(\d+)', '密码长度[^0-9]*(\d+)')) {
+          if ($accOut -match $pat) { $policyOld = [int]$Matches[1]; break }
+        }
+        if ($null -ne $policyOld) { net accounts /minpwlen:0 | Out-Null }
+      }
+      try {
+      foreach ($r in $rows) {
+        $acct = ([string]$r.$acctCol).Trim()
+        if (-not $acct -or $acct -match '^\d+$') { continue }
+        if (Get-LocalUser -Name $acct -ErrorAction SilentlyContinue) { $res.skipped += "$acct（已存在）"; continue }
+        $full = if ($nameCol) { [string]$r.$nameCol } else { '' }
+        $pw = if ($pwCol -and [string]$r.$pwCol) { [string]$r.$pwCol } else { $defPw }
+        if (-not $pw) { $res.failed += "$acct（没有密码）"; continue }
+        $desc = if ($noteCol) { [string]$r.$noteCol } else { '' }
+        if ($pcCol -and [string]$r.$pcCol) { $desc = ($desc + ' 电脑:' + [string]$r.$pcCol).Trim() }
+        if ($dry) { $res.created += "$acct（预演）"; continue }
+        try {
+          $sec = ConvertTo-SecureString $pw -AsPlainText -Force
+          New-LocalUser -Name $acct -Password $sec -FullName $full -Description $desc -AccountNeverExpires | Out-Null
+          if ($pwdNever) { Set-LocalUser -Name $acct -PasswordNeverExpires $true }
+          Enable-LocalUser -Name $acct
+          if ($group) { try { Add-LocalGroupMember -Group $group -Member $acct -ErrorAction Stop } catch { } }
+          $res.created += $acct
+        } catch { $res.failed += "$acct（$($_.Exception.Message)）" }
+      }
+      } finally {
+        if ($null -ne $policyOld) { net accounts /minpwlen:$policyOld | Out-Null }
+      }
+      $res.policy = if ($null -ne $policyOld) { "已临时放开密码策略（原值 $policyOld，已恢复）" } else { '' }
+      $res.ok = ($res.failed.Count -eq 0)
+      $res | ConvertTo-Json -Depth 5 -Compress | Out-File -FilePath $Out -Encoding utf8
+    }
     'action' {
       $req = Get-Content -LiteralPath $Json -Raw -Encoding UTF8 | ConvertFrom-Json
       $ok = $true; $msg = '已执行'

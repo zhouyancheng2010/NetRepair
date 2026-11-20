@@ -689,6 +689,7 @@ function bindEvents() {
   document.querySelectorAll('#view-share .share-tab').forEach(t => t.addEventListener('click', () => switchShareTab(t.dataset.tab)));
   $('btnSmbRefresh').addEventListener('click', loadShare);
   $('btnShareNew').addEventListener('click', newShare);
+  $('btnSmbTest').addEventListener('click', runSmbTest);
   $('btnSmbExport').addEventListener('click', exportSharePerms);
   $('btnSmbImport').addEventListener('click', importSharePerms);
   // 用户
@@ -697,6 +698,7 @@ function bindEvents() {
   $('btnUserNew').addEventListener('click', newUser);
   $('btnUsersExport').addEventListener('click', exportUsers);
   $('btnUsersImport').addEventListener('click', importUsers);
+  $('btnUsersCsv').addEventListener('click', importUsersCsv);
   // 凭据
   $('btnCredRefresh').addEventListener('click', loadCreds);
   $('btnCredNew').addEventListener('click', newCred);
@@ -2011,8 +2013,10 @@ function renderShareTab() {
   $('sessTable').hidden = tab !== 'sessions';
   $('fileTable').hidden = tab !== 'sessions';
   $('diagTable').hidden = tab !== 'diag';
+  $('testTable').hidden = tab !== 'test';
   if (tab === 'shares') renderShares(s);
   else if (tab === 'sessions') { renderSessions(s); renderOpenFiles(s); }
+  else if (tab === 'test') renderSmbTest();
   else renderDiag(s);
 }
 
@@ -2428,4 +2432,64 @@ async function importCreds() {
   if (r.error) { toast('导入失败：' + r.error, 'err'); return; }
   toast(`导入完成：写入 ${(r.written || []).length}，失败 ${(r.failed || []).length}`, r.ok ? 'ok' : 'err');
   loadCreds();
+}
+
+
+async function importUsersCsv() {
+  const pick = await window.api.usersImportCsv({});
+  if (!pick || pick.cancelled) return;
+  const dry = await window.api.usersImportCsv({ file: pick.file, dryRun: true });
+  if (dry.error) { toast('读取表格失败：' + dry.error, 'err'); return; }
+  const msg = `表格共 ${dry.rows} 行\n将新建 ${(dry.created || []).length} 个账号，跳过 ${(dry.skipped || []).length} 个，失败 ${(dry.failed || []).length} 个\n\n继续导入？`;
+  if (!window.confirm(msg)) return;
+  const pw = window.prompt('表格没有“密码”列时使用的初始密码（可留空）', '') || '';
+  const group = window.prompt('把这些账号加入哪个组？可留空（如 结构组）', '') || '';
+  const bypass = window.confirm('本机密码策略可能要求 8 位以上。\n\n表格里是 123 这类短密码时，需要临时放开策略（导入后自动恢复）。\n\n确定=临时放开；取消=不放开');
+  const r = await window.api.usersImportCsv({ file: pick.file, dryRun: false, password: pw, group, bypassPolicy: bypass });
+  if (r.error) { toast('导入失败：' + r.error, 'err'); return; }
+  toast(`导入完成：新建 ${(r.created || []).length}，跳过 ${(r.skipped || []).length}，失败 ${(r.failed || []).length}` + (r.policy ? '（' + r.policy + '）' : ''), r.ok ? 'ok' : 'err');
+  loadUsers();
+}
+
+
+/* ---- 共享访问自检 ---- */
+const smbTestState = { running: false, result: null };
+
+function renderSmbTest() {
+  const box = $('testRows');
+  if (!smbTestState.result) { box.innerHTML = '<div class="empty-tip">输入共享地址后点击“开始检测”</div>'; return; }
+  box.innerHTML = '';
+  const frag = document.createDocumentFragment();
+  (smbTestState.result.steps || []).forEach(st => {
+    const row = document.createElement('div');
+    row.className = 'sys-row diag';
+    const n = document.createElement('div'); n.className = 'cell'; n.textContent = st.name;
+    const v = document.createElement('div'); v.className = 'cell ' + (st.ok ? 'ok' : 'bad');
+    v.textContent = st.ok ? '通过' : '失败';
+    const d = document.createElement('div'); d.className = 'cell';
+    d.style.cssText = 'font-size:11.5px;color:#5b6b80';
+    d.textContent = (st.detail || '') + (st.hint ? '　建议：' + st.hint : '');
+    row.append(n, v, d);
+    frag.appendChild(row);
+  });
+  box.appendChild(frag);
+}
+
+async function runSmbTest() {
+  const target = $('smbTestTarget').value.trim();
+  if (!target) { toast('请输入共享地址', 'err'); return; }
+  if (smbTestState.running) return;
+  smbTestState.running = true;
+  $('btnSmbTest').disabled = true;
+  $('testRows').innerHTML = '<div class="empty-tip">检测中…</div>';
+  try {
+    const r = await window.api.smbTest({ target, user: $('smbTestUser').value.trim(), password: $('smbTestPass').value });
+    if (!r || r.error) { toast('检测失败：' + ((r && r.error) || ''), 'err'); $('testRows').innerHTML = '<div class="empty-tip">检测失败</div>'; return; }
+    smbTestState.result = r;
+    renderSmbTest();
+    toast(r.ok ? '全部通过' : '有问题项，见列表', r.ok ? 'ok' : 'err');
+  } finally {
+    smbTestState.running = false;
+    $('btnSmbTest').disabled = false;
+  }
 }
