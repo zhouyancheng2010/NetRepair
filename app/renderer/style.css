@@ -819,3 +819,8 @@ body.col-resizing * { cursor: col-resize !important; }
 .share-test-form .inp:focus { outline: none; border-color: #7fb3e8; box-shadow: 0 0 0 3px rgba(46,124,206,.1); }
 .sys-row.diag .ok { color: #0d8a5f; }
 .sys-row.diag .bad { color: #c0392f; }
+
+.snap-sections { display: flex; flex-wrap: wrap; gap: 14px; padding: 4px 6px 2px; }
+.snap-sections label { display: flex; align-items: center; gap: 5px; font-size: 12px; color: #5b6b80; cursor: pointer; }
+.snap-sections input { accent-color: #2e7cce; }
+.sys-thead.snap, .sys-row.snap { grid-template-columns: 150px 110px minmax(200px,1fr); }

@@ -100,6 +100,14 @@
           </svg>
           <span>凭据</span>
         </button>
+        <button class="nav-item" data-view="snapshot">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 7a2 2 0 0 1 2-2h9l5 5v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/>
+            <path d="M8 12h8M8 16h5"/>
+          </svg>
+          <span>快照</span>
+        </button>
         <button class="nav-item" data-view="settings">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
                stroke-linecap="round" stroke-linejoin="round">
@@ -111,7 +119,7 @@
       </nav>
 
       <div class="rail-foot">
-        <span class="pill subtle" id="verPill">v2.4.7</span>
+        <span class="pill subtle" id="verPill">v2.4.8</span>
       </div>
     </aside>
 
@@ -559,6 +567,41 @@
           </div>
         </section>
 
+        <!-- ============ 整机配置快照 ============ -->
+        <section class="view" id="view-snapshot">
+          <div class="share-body">
+            <div class="share-cards">
+              <div class="share-card"><span>用途</span><b>重装/换机前留档</b><small>计划任务、映射盘、打印机、防火墙、hosts、电源、右键与自启</small></div>
+              <div class="share-card"><span>上次结果</span><b id="snapLast">—</b><small id="snapLastSub">—</small></div>
+              <div class="share-card"><span>导入方式</span><b>预演 → 执行</b><small>执行前自动备份当前状态</small></div>
+            </div>
+            <div class="share-tabs">
+              <button class="share-tab active">配置快照</button>
+              <div class="share-actions">
+                <button class="btn small" id="btnSnapExport">导出快照</button>
+                <button class="btn ghost small" id="btnSnapPreview">预演导入</button>
+                <button class="btn ghost small" id="btnSnapImport">执行导入</button>
+              </div>
+            </div>
+            <div class="snap-sections" id="snapSections">
+              <label><input type="checkbox" data-sec="tasks" checked> 计划任务</label>
+              <label><input type="checkbox" data-sec="drives" checked> 映射盘</label>
+              <label><input type="checkbox" data-sec="printers" checked> 打印机</label>
+              <label><input type="checkbox" data-sec="firewall" checked> 防火墙规则</label>
+              <label><input type="checkbox" data-sec="hosts" checked> hosts</label>
+              <label><input type="checkbox" data-sec="power" checked> 电源计划</label>
+              <label><input type="checkbox" data-sec="shell" checked> 右键与自启</label>
+              <label><input type="checkbox" data-sec="software" checked> 软件清单</label>
+              <label><input type="checkbox" data-sec="network" checked> 网络配置</label>
+            </div>
+            <div class="sys-table" id="snapTable">
+              <div class="sys-thead snap"><span>分节</span><span>结果</span><span>明细</span></div>
+              <div class="sys-rows" id="snapRows"><div class="empty-tip">选择分节后导出，或导入已有快照</div></div>
+            </div>
+            <div class="hint" style="margin-top:8px">说明：软件清单与网络配置仅导出留档，不自动安装/改网络；hosts 导入前会备份为 hosts.bak-safe-center。</div>
+          </div>
+        </section>
+
         <!-- ============ 设置 ============ -->
         <section class="view" id="view-settings">
           <div class="settings-body">
@@ -684,7 +727,7 @@
             <div class="set-group">
               <div class="set-group-title">关于</div>
               <div class="about-grid">
-                <div class="about-item"><span>版本</span><b id="aboutVer">2.4.7</b></div>
+                <div class="about-item"><span>版本</span><b id="aboutVer">2.4.8</b></div>
                 <div class="about-item"><span>构建时间</span><b id="aboutBuild">—</b></div>
                 <div class="about-item"><span>核心</span><b>Native C++ (Win32)</b></div>
                 <div class="about-item"><span>后端</span><b id="aboutCore">检测中…</b></div>

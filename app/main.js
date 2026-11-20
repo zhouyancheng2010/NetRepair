@@ -768,6 +768,46 @@ ipcMain.handle('smbAction', async (event, req) => {
   return r;
 });
 
+ipcMain.handle('snapshotExport', async (event, opts) => {
+  const o = opts || {};
+  const secs = Array.isArray(o.sections) && o.sections.length ? o.sections.join(',') : 'tasks,drives,printers,firewall,hosts,power,shell,software,network';
+  const r = await dialog.showSaveDialog(win, {
+    title: '导出整机配置快照',
+    defaultPath: path.join(app.getPath('documents'), `整机配置快照-${new Date().toISOString().slice(0, 10)}.json`),
+    filters: [{ name: 'JSON', extensions: ['json'] }]
+  });
+  if (r.canceled || !r.filePath) return { ok: false, cancelled: true };
+  const code = await runPS('snapshot.ps1', ['-Mode', 'export', '-Sections', secs], false, r.filePath);
+  if (code !== 0) return { ok: false, msg: '导出失败（退出码 ' + code + '）' };
+  let counts = {};
+  try {
+    const d = JSON.parse(fs.readFileSync(r.filePath, 'utf8').replace(/^\uFEFF/, ''));
+    for (const k of Object.keys(d.sections || {})) {
+      const v = d.sections[k];
+      counts[k] = Array.isArray(v) ? v.length : 1;
+    }
+  } catch (e) {}
+  auditSys('snapshot-export', path.basename(r.filePath), { ok: true, name: secs });
+  return { ok: true, file: r.filePath, counts };
+});
+
+ipcMain.handle('snapshotImport', async (event, opts) => {
+  const o = opts || {};
+  const secs = Array.isArray(o.sections) && o.sections.length ? o.sections.join(',') : 'tasks,drives,printers,firewall,hosts,power,shell';
+  const r = await dialog.showOpenDialog(win, {
+    title: '选择整机配置快照',
+    filters: [{ name: 'JSON', extensions: ['json'] }],
+    properties: ['openFile']
+  });
+  if (r.canceled || !r.filePaths.length) return { ok: false, cancelled: true };
+  const file = r.filePaths[0];
+  const args = ['-Mode', 'import', '-In', file, '-Sections', secs];
+  if (o.dryRun) args.push('-DryRun');
+  const res = await runPSJson('snapshot.ps1', args, !o.dryRun);
+  auditSys('snapshot-import', path.basename(file), { ok: !!(res && res.ok), name: o.dryRun ? 'dry-run' : secs });
+  return Object.assign({ file, sections: secs }, res || {});
+});
+
 ipcMain.handle('smbTest', async (event, req) => {
   const rf = writeReq(req || {});
   const r = await runPSJson('smb-test.ps1', ['-Json', rf], false);

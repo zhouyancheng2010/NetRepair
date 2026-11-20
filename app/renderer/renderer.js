@@ -53,6 +53,7 @@ function switchView(name) {
   if (name === 'share') initShareView();
   if (name === 'users') initUsersView();
   if (name === 'cred') initCredView();
+  if (name === 'snapshot') initSnapshotView();
 }
 
 /* ---------------- 网络修复 ---------------- */
@@ -704,6 +705,10 @@ function bindEvents() {
   $('btnCredNew').addEventListener('click', newCred);
   $('btnCredExport').addEventListener('click', exportCreds);
   $('btnCredImport').addEventListener('click', importCreds);
+  // 快照
+  $('btnSnapExport').addEventListener('click', exportSnapshot);
+  $('btnSnapPreview').addEventListener('click', () => importSnapshot(true));
+  $('btnSnapImport').addEventListener('click', () => importSnapshot(false));
   $('btnHarden').addEventListener('click', runHarden);
   $('btnBsodQuick').addEventListener('click', () => runBsodFix('quick'));
   $('btnBsodSfc').addEventListener('click', () => runBsodFix('sfc'));
@@ -809,7 +814,7 @@ async function boot() {
   applySavedSysCols();
 
   const hash = (location.hash || '').replace('#', '');
-  const startView = ['network', 'nm', 'clean', 'big', 'bsod', 'audit', 'sys', 'share', 'users', 'cred', 'settings'].includes(hash) ? hash : 'network';
+  const startView = ['network', 'nm', 'clean', 'big', 'bsod', 'audit', 'sys', 'share', 'users', 'cred', 'snapshot', 'settings'].includes(hash) ? hash : 'network';
   switchView(startView);
 
   if (state.settings.autoScan) {
@@ -2492,4 +2497,72 @@ async function runSmbTest() {
     smbTestState.running = false;
     $('btnSmbTest').disabled = false;
   }
+}
+
+
+/* ---------------- 整机配置快照 ---------------- */
+const SNAP_LABELS = { tasks: '计划任务', drives: '映射盘', printers: '打印机', firewall: '防火墙规则', hosts: 'hosts', power: '电源计划', shell: '右键与自启', software: '软件清单', network: '网络配置' };
+const snapState = { last: null };
+
+function initSnapshotView() { renderSnapshot(snapState.last); }
+
+function snapSections() {
+  return Array.from(document.querySelectorAll('#snapSections input[data-sec]')).filter(i => i.checked).map(i => i.dataset.sec);
+}
+
+function renderSnapshot(result) {
+  const box = $('snapRows');
+  if (!result) { box.innerHTML = '<div class="empty-tip">选择分节后导出，或导入已有快照</div>'; return; }
+  box.innerHTML = '';
+  const frag = document.createDocumentFragment();
+  const sec = result.sections || {};
+  Object.keys(SNAP_LABELS).forEach(k => {
+    const v = result.counts ? result.counts[k] : sec[k];
+    if (v === undefined) return;
+    let status = '', detail = '';
+    if (result.counts) {
+      status = '已导出';
+      detail = typeof v === 'number' ? (v + ' 项') : '';
+    } else if (v && typeof v === 'object') {
+      const c = (v.created || []).length, s = (v.skipped || []).length, f = (v.failed || []).length;
+      status = f ? '有失败' : '完成';
+      detail = [c ? '新建 ' + c : '', s ? '跳过 ' + s : '', f ? '失败 ' + f : '', v.note || ''].filter(Boolean).join(' · ');
+    }
+    const row = document.createElement('div');
+    row.className = 'sys-row snap';
+    const n = document.createElement('div'); n.className = 'cell'; n.textContent = SNAP_LABELS[k];
+    const st = document.createElement('div'); st.className = 'cell'; st.textContent = status;
+    st.style.color = status === '有失败' ? '#c0392f' : '#0d8a5f';
+    const d = document.createElement('div'); d.className = 'cell'; d.style.cssText = 'font-size:11.5px;color:#5b6b80'; d.textContent = detail || '—';
+    row.append(n, st, d);
+    frag.appendChild(row);
+  });
+  box.appendChild(frag);
+}
+
+async function exportSnapshot() {
+  const sections = snapSections();
+  if (!sections.length) { toast('至少选择一个分节', 'err'); return; }
+  $('snapRows').innerHTML = '<div class="empty-tip">采集中（约 10–20 秒）…</div>';
+  const r = await window.api.snapshotExport({ sections });
+  if (!r || r.cancelled) { renderSnapshot(null); return; }
+  if (!r.ok) { toast('导出失败：' + (r.msg || ''), 'err'); return; }
+  snapState.last = r;
+  $('snapLast').textContent = '已导出';
+  $('snapLastSub').textContent = r.file;
+  renderSnapshot(r);
+  toast('快照已导出', 'ok');
+}
+
+async function importSnapshot(dryRun) {
+  const sections = snapSections();
+  if (!sections.length) { toast('至少选择一个分节', 'err'); return; }
+  const r = await window.api.snapshotImport({ sections, dryRun });
+  if (!r || r.cancelled) return;
+  if (r.error) { toast('导入失败：' + r.error, 'err'); return; }
+  snapState.last = r;
+  renderSnapshot(r);
+  $('snapLast').textContent = dryRun ? '预演完成' : '导入完成';
+  $('snapLastSub').textContent = r.file || '';
+  toast(dryRun ? '预演完成，未修改系统' : '导入完成', r.ok ? 'ok' : 'err');
 }
