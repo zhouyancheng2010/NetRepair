@@ -768,6 +768,18 @@ ipcMain.handle('smbAction', async (event, req) => {
   return r;
 });
 
+ipcMain.handle('printerStatus', async () => runPSJson('printer.ps1', ['-Mode', 'status'], false));
+
+ipcMain.handle('printerAction', async (event, req) => {
+  const rf = writeReq(req || {});
+  const action = String((req || {}).action || '');
+  const needsAdmin = ['clear', 'clear-all', 'restart-spooler'].includes(action);
+  const r = await runPSJson('printer.ps1', ['-Mode', 'action', '-Json', rf], needsAdmin);
+  try { fs.unlinkSync(rf); } catch (e) {}
+  auditSys('printer', action + ' ' + String((req || {}).name || ''), { ok: !!(r && r.ok), error: (r && r.msg) || (r && r.error) || '' });
+  return r;
+});
+
 ipcMain.handle('startupStatus', async () => runPSJson('startup.ps1', ['-Mode', 'status'], false));
 
 ipcMain.handle('startupAction', async (event, req) => {

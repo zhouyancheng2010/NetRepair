@@ -126,7 +126,7 @@
       </nav>
 
       <div class="rail-foot">
-        <span class="pill subtle" id="verPill">v2.4.9</span>
+        <span class="pill subtle" id="verPill">v2.4.10</span>
       </div>
     </aside>
 
@@ -492,6 +492,7 @@
               <button class="share-tab active" data-tab="shares">共享<span class="sys-tab-count" id="shareCount">—</span></button>
               <button class="share-tab" data-tab="sessions">会话 / 打开的文件<span class="sys-tab-count" id="sessCount">—</span></button>
               <button class="share-tab" data-tab="test">访问自检</button>
+              <button class="share-tab" data-tab="printers">打印机</button>
               <button class="share-tab" data-tab="diag">诊断</button>
               <div class="share-actions">
                 <button class="btn ghost small" id="btnSmbRefresh">刷新</button>
@@ -521,6 +522,16 @@
               </div>
               <div class="sys-thead diag"><span>检查项</span><span>结果</span><span>说明 / 建议</span></div>
               <div class="sys-rows" id="testRows"><div class="empty-tip">输入共享地址后点击“开始检测”</div></div>
+            </div>
+            <div class="sys-table" id="prnTable" hidden>
+              <div class="share-test-form">
+                <button class="btn ghost small" id="btnPrnRefresh">刷新</button>
+                <button class="btn ghost small" id="btnPrnClearAll">清空全部队列</button>
+                <button class="btn ghost small" id="btnPrnSpooler">重启打印服务</button>
+                <span class="hint" id="prnSpoolerHint" style="margin-left:auto">—</span>
+              </div>
+              <div class="sys-thead prn"><span>打印机</span><span>驱动</span><span>端口</span><span>共享</span><span>队列</span><span>状态</span><span class="act-col">操作</span></div>
+              <div class="sys-rows" id="prnRows"><div class="empty-tip">加载中…</div></div>
             </div>
             <div class="sys-table" id="diagTable" hidden>
               <div class="sys-thead diag"><span>检查项</span><span>结果</span><span>说明 / 操作</span></div>
@@ -756,7 +767,7 @@
             <div class="set-group">
               <div class="set-group-title">关于</div>
               <div class="about-grid">
-                <div class="about-item"><span>版本</span><b id="aboutVer">2.4.9</b></div>
+                <div class="about-item"><span>版本</span><b id="aboutVer">2.4.10</b></div>
                 <div class="about-item"><span>构建时间</span><b id="aboutBuild">—</b></div>
                 <div class="about-item"><span>核心</span><b>Native C++ (Win32)</b></div>
                 <div class="about-item"><span>后端</span><b id="aboutCore">检测中…</b></div>

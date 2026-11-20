@@ -692,6 +692,9 @@ function bindEvents() {
   $('btnSmbRefresh').addEventListener('click', loadShare);
   $('btnShareNew').addEventListener('click', newShare);
   $('btnSmbTest').addEventListener('click', runSmbTest);
+  $('btnPrnRefresh').addEventListener('click', () => { printerState.data = null; loadPrinters(); });
+  $('btnPrnClearAll').addEventListener('click', clearAllPrinters);
+  $('btnPrnSpooler').addEventListener('click', restartSpooler);
   $('btnSmbExport').addEventListener('click', exportSharePerms);
   $('btnSmbImport').addEventListener('click', importSharePerms);
   // 用户
@@ -2022,9 +2025,11 @@ function renderShareTab() {
   $('fileTable').hidden = tab !== 'sessions';
   $('diagTable').hidden = tab !== 'diag';
   $('testTable').hidden = tab !== 'test';
+  $('prnTable').hidden = tab !== 'printers';
   if (tab === 'shares') renderShares(s);
   else if (tab === 'sessions') { renderSessions(s); renderOpenFiles(s); }
   else if (tab === 'test') renderSmbTest();
+  else if (tab === 'printers') { if (!printerState.data) loadPrinters(); else renderPrinters(); }
   else renderDiag(s);
 }
 
@@ -2623,4 +2628,71 @@ async function toggleStartup(it) {
   toast((r && r.msg) || '操作完成', r && r.ok ? 'ok' : 'err');
   startupState.data = null;
   loadStartup();
+}
+
+
+/* ---- 打印机 ---- */
+const printerState = { data: null, loading: false };
+
+async function loadPrinters() {
+  if (printerState.loading) return;
+  printerState.loading = true;
+  $('prnRows').innerHTML = '<div class="empty-tip">读取中…</div>';
+  try {
+    const d = await window.api.printerStatus();
+    if (!d || d.error) { toast('读取打印机失败：' + ((d && d.error) || ''), 'err'); return; }
+    printerState.data = d;
+    renderPrinters();
+  } finally { printerState.loading = false; }
+}
+
+function renderPrinters() {
+  const d = printerState.data; if (!d) return;
+  $('prnSpoolerHint').textContent = '打印服务：' + (d.spooler || '—') + (d.default ? '　默认：' + d.default : '');
+  const box = $('prnRows'); box.innerHTML = '';
+  const items = d.items || [];
+  if (!items.length) { box.innerHTML = '<div class="empty-tip">没有打印机</div>'; return; }
+  const frag = document.createDocumentFragment();
+  items.forEach(p => {
+    const row = document.createElement('div'); row.className = 'sys-row prn';
+    const n = document.createElement('div'); n.className = 'cell name'; n.textContent = p.name + (p.default ? ' ★' : ''); n.title = p.name; row.appendChild(n);
+    const drv = document.createElement('div'); drv.className = 'cell muted'; drv.textContent = p.driver || '—'; drv.title = p.driver || ''; row.appendChild(drv);
+    const port = document.createElement('div'); port.className = 'cell muted'; port.textContent = p.port || '—'; port.title = p.port || ''; row.appendChild(port);
+    const sh = document.createElement('div'); sh.className = 'cell muted'; sh.textContent = p.shared ? ('共享' + (p.shareName ? '：' + p.shareName : '')) : '—'; row.appendChild(sh);
+    const jb = document.createElement('div'); jb.className = 'cell'; jb.textContent = p.jobs || 0; jb.style.color = p.jobs ? '#c0392f' : '#5b6b80'; row.appendChild(jb);
+    const st = document.createElement('div'); st.className = 'cell muted'; st.textContent = p.status || '—'; row.appendChild(st);
+    const act = document.createElement('div'); act.className = 'cell act';
+    if (p.jobs > 0) act.appendChild(tinyBtn('清空队列', () => clearPrinter(p.name), true));
+    if (!p.default) act.appendChild(tinyBtn('设为默认', () => setDefaultPrinter(p.name)));
+    act.appendChild(tinyBtn('打开队列', () => printerAction({ action: 'open-queue', name: p.name })));
+    row.appendChild(act);
+    frag.appendChild(row);
+  });
+  box.appendChild(frag);
+}
+
+async function printerAction(req) {
+  const r = await window.api.printerAction(req);
+  toast((r && r.msg) || (r && r.error) || '操作完成', r && r.ok ? 'ok' : 'err');
+  printerState.data = null;
+  loadPrinters();
+}
+
+async function clearPrinter(name) {
+  if (!window.confirm(`清空「${name}」的打印队列？\n\n正在打印的任务会被取消。`)) return;
+  printerAction({ action: 'clear', name });
+}
+
+async function clearAllPrinters() {
+  if (!window.confirm('清空所有打印机的队列？')) return;
+  printerAction({ action: 'clear-all' });
+}
+
+async function restartSpooler() {
+  if (!window.confirm('重启打印服务（Print Spooler）？\n\n会中断正在打印的任务，通常用于解决“卡在正在打印”。')) return;
+  printerAction({ action: 'restart-spooler' });
+}
+
+async function setDefaultPrinter(name) {
+  printerAction({ action: 'set-default', name });
 }

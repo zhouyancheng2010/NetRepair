@@ -827,3 +827,6 @@ body.col-resizing * { cursor: col-resize !important; }
 
 .sys-thead.startup, .sys-row.startup { grid-template-columns: 190px minmax(220px,1fr) 150px 70px 100px; }
 .sys-row.startup { height: auto; min-height: 40px; padding-top: 6px; padding-bottom: 6px; }
+
+.sys-thead.prn, .sys-row.prn { grid-template-columns: 190px minmax(150px,1fr) 110px 90px 60px 80px 190px; }
+.sys-row.prn { height: auto; min-height: 40px; padding-top: 6px; padding-bottom: 6px; }
