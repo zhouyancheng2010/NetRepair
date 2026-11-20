@@ -122,6 +122,14 @@
           </svg>
           <span>抓包</span>
         </button>
+        <button class="nav-item" data-view="crypt">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="10" width="16" height="10" rx="2"/>
+            <path d="M8 10V7a4 4 0 0 1 8 0v3"/>
+          </svg>
+          <span>加解密</span>
+        </button>
         <button class="nav-item" data-view="settings">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
                stroke-linecap="round" stroke-linejoin="round">
@@ -133,7 +141,7 @@
       </nav>
 
       <div class="rail-foot">
-        <span class="pill subtle" id="verPill">v2.4.14</span>
+        <span class="pill subtle" id="verPill">v2.4.15</span>
       </div>
     </aside>
 
@@ -681,6 +689,54 @@
           </div>
         </section>
 
+        <!-- ============ 加解密 ============ -->
+        <section class="view" id="view-crypt">
+          <div class="share-body">
+            <div class="share-tabs">
+              <button class="share-tab active">加解密工作台</button>
+              <div class="share-actions">
+                <span class="hint">支持 AES / DES / 3DES / RSA / 哈希 / HMAC / Base64 / Hex / URL</span>
+              </div>
+            </div>
+            <div class="sys-table" id="cryptTable">
+              <div class="crypt-body">
+                <div class="crypt-bar">
+                  <label>输入编码 <select id="cryptInEnc"><option value="utf8">utf8</option><option value="base64">base64</option><option value="hex">hex</option></select></label>
+                  <label>输出编码 <select id="cryptOutEnc"><option value="utf8">utf8</option><option value="base64">base64</option><option value="hex">hex</option></select></label>
+                  <button class="btn ghost small" id="btnCryptFromCap">从抓包导入</button>
+                  <button class="btn ghost small" id="btnCryptFromProbe">从探针导入</button>
+                  <button class="btn ghost small" id="btnCryptCopy">复制结果</button>
+                  <button class="btn ghost small" id="btnCryptFile">从文件导入</button>
+                  <button class="btn ghost small" id="btnCryptSave">保存方案</button>
+                  <button class="btn ghost small" id="btnCryptLoad">加载方案</button>
+                  <button class="btn ghost small" id="btnCryptClear">清空步骤</button>
+                  <input type="file" id="cryptFile" hidden />
+                </div>
+                <textarea id="cryptInput" class="crypt-input" placeholder="粘贴密文/明文（也可以从抓包或探针导入）"></textarea>
+                <div class="crypt-steps" id="cryptSteps"><div class="empty-tip">还没有步骤：用下面的按钮添加（顺序即执行顺序）</div></div>
+                <div class="crypt-add">
+                  <button class="btn ghost tiny" data-add="aes">+ AES</button>
+                  <button class="btn ghost tiny" data-add="des">+ DES</button>
+                  <button class="btn ghost tiny" data-add="3des">+ 3DES</button>
+                  <button class="btn ghost tiny" data-add="sm4">+ SM4</button>
+                  <button class="btn ghost tiny" data-add="rsa">+ RSA</button>
+                  <button class="btn ghost tiny" data-add="hash">+ 哈希</button>
+                  <button class="btn ghost tiny" data-add="hmac">+ HMAC</button>
+                  <button class="btn ghost tiny" data-add="b64">+ Base64</button>
+                  <button class="btn ghost tiny" data-add="hex">+ Hex</button>
+                  <button class="btn ghost tiny" data-add="url">+ URL</button>
+                </div>
+                <div class="crypt-bar">
+                  <button class="btn small" id="btnCryptRun">运行</button>
+                  <button class="btn ghost small" id="btnCryptVerify">用预期密文验证</button>
+                  <label style="flex:1">预期密文 <input id="cryptExpected" class="inp" style="width:calc(100% - 80px)" /></label>
+                </div>
+                <pre id="cryptOutput" class="crypt-output">结果会显示在这里</pre>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <!-- ============ 设置 ============ -->
         <section class="view" id="view-settings">
           <div class="settings-body">
@@ -806,7 +862,7 @@
             <div class="set-group">
               <div class="set-group-title">关于</div>
               <div class="about-grid">
-                <div class="about-item"><span>版本</span><b id="aboutVer">2.4.14</b></div>
+                <div class="about-item"><span>版本</span><b id="aboutVer">2.4.15</b></div>
                 <div class="about-item"><span>构建时间</span><b id="aboutBuild">—</b></div>
                 <div class="about-item"><span>核心</span><b>Native C++ (Win32)</b></div>
                 <div class="about-item"><span>后端</span><b id="aboutCore">检测中…</b></div>

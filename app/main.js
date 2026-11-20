@@ -772,6 +772,153 @@ ipcMain.handle('smbAction', async (event, req) => {
   return r;
 });
 
+/* ---------------- 加解密工作台（Node crypto） ---------------- */
+const crypto = require('crypto');
+
+function decodeKey(value, enc) {
+  const v = String(value || '');
+  if (!v) return Buffer.alloc(0);
+  if (enc === 'hex') return Buffer.from(v.replace(/\s+/g, ''), 'hex');
+  if (enc === 'base64') return Buffer.from(v, 'base64');
+  return Buffer.from(v, 'utf8');
+}
+
+function cipherName(kind, mode, keyLen) {
+  const bits = { 8: '64', 16: '128', 24: '192', 32: '256' }[keyLen];
+  if (kind === 'aes') {
+    if (![16, 24, 32].includes(keyLen)) throw new Error('AES key 必须是 16/24/32 字节');
+    return 'aes-' + (keyLen * 8) + '-' + mode;
+  }
+  if (kind === 'sm4') {
+    if (keyLen !== 16) throw new Error('SM4 key 必须是 16 字节');
+    return 'sm4-' + mode;
+  }
+  if (kind === 'des') {
+    if (keyLen !== 8) throw new Error('DES key 必须是 8 字节');
+    return 'des-' + mode;
+  }
+  if (kind === '3des') {
+    if (keyLen !== 24) throw new Error('3DES key 必须是 24 字节');
+    return 'des-ede3-' + mode;
+  }
+  throw new Error('未知算法 ' + kind + ' ' + bits);
+}
+
+function applyStep(buf, step) {
+  const s = step || {};
+  const type = String(s.type || '');
+  const dir = String(s.dir || 'decode');
+  if (type === 'b64') return Buffer.from(dir === 'encode' ? buf.toString('base64') : Buffer.from(buf.toString('utf8'), 'base64'));
+  if (type === 'hex') return Buffer.from(dir === 'encode' ? buf.toString('hex') : Buffer.from(buf.toString('utf8'), 'hex'));
+  if (type === 'url') {
+    const txt = buf.toString('utf8');
+    return Buffer.from(dir === 'encode' ? encodeURIComponent(txt) : decodeURIComponent(txt), 'utf8');
+  }
+  if (type === 'hash') {
+    return crypto.createHash(String(s.alg || 'sha256')).update(buf).digest();
+  }
+  if (type === 'hmac') {
+    const key = decodeKey(s.key, s.keyEnc);
+    return crypto.createHmac(String(s.alg || 'sha256'), key).update(buf).digest();
+  }
+  if (type === 'rsa') {
+    const key = String(s.key || '');
+    if (!key) throw new Error('RSA 需要 PEM 密钥');
+    if (dir === 'sign') {
+      const sg = crypto.createSign('RSA-SHA256');
+      sg.update(buf);
+      return sg.sign(key);
+    }
+    if (dir === 'verify') {
+      const vf = crypto.createVerify('RSA-SHA256');
+      vf.update(buf);
+      return Buffer.from(vf.verify(key, Buffer.from(String(s.signature || ''), 'base64')) ? 'verified' : 'invalid', 'utf8');
+    }
+    if (dir === 'encrypt') {
+      const opt = { key, padding: s.padding === 'oaep' ? crypto.constants.RSA_PKCS1_OAEP_PADDING : crypto.constants.RSA_PKCS1_PADDING };
+      if (s.padding === 'oaep') opt.oaepHash = 'sha256';
+      return crypto.publicEncrypt(opt, buf);
+    }
+    const opt = { key, padding: s.padding === 'oaep' ? crypto.constants.RSA_PKCS1_OAEP_PADDING : crypto.constants.RSA_PKCS1_PADDING };
+    if (s.padding === 'oaep') opt.oaepHash = 'sha256';
+    return crypto.privateDecrypt(opt, buf);
+  }
+  if (['aes', 'des', '3des', 'sm4'].includes(type)) {
+    const key = decodeKey(s.key, s.keyEnc);
+    const mode = String(s.mode || 'cbc').toLowerCase();
+    const name = cipherName(type, mode, key.length);
+    if (!crypto.getCiphers().includes(name)) throw new Error('当前 Node/OpenSSL 不支持 ' + name);
+    const iv = mode === 'ecb' ? null : decodeKey(s.iv, s.ivEnc);
+    const opts = {};
+    if (mode !== 'ecb' && iv) opts.iv = iv;
+    if (mode === 'gcm' && dir === 'decrypt') opts.authTag = decodeKey(s.authTag, s.authTagEnc || 'hex');
+    const c = dir === 'encrypt' ? crypto.createCipheriv(name, key, iv, opts) : crypto.createDecipheriv(name, key, iv, opts);
+    if (mode === 'gcm' && s.aad) c.setAAD(Buffer.from(String(s.aad), 'utf8'));
+    if (s.padding === 'none') c.setAutoPadding(false);
+    let out = Buffer.concat([c.update(buf), c.final()]);
+    if (mode === 'gcm' && dir === 'encrypt') {
+      out = Buffer.concat([out, c.getAuthTag()]);
+    }
+    return out;
+  }
+  throw new Error('未知步骤类型 ' + type);
+}
+
+function runPipeline(input, inputEnc, steps) {
+  let buf;
+  if (inputEnc === 'base64') buf = Buffer.from(String(input || ''), 'base64');
+  else if (inputEnc === 'hex') buf = Buffer.from(String(input || '').replace(/\s+/g, ''), 'hex');
+  else buf = Buffer.from(String(input || ''), 'utf8');
+  for (const step of steps || []) { if (step && step.enabled === false) continue; buf = applyStep(buf, step); }
+  return buf;
+}
+
+function formatOut(buf, enc) {
+  if (enc === 'base64') return buf.toString('base64');
+  if (enc === 'hex') return buf.toString('hex');
+  return buf.toString('utf8');
+}
+
+ipcMain.handle('cryptRun', async (event, req) => {
+  try {
+    const r = req || {};
+    const buf = runPipeline(r.input, r.inputEnc, r.steps);
+    return { ok: true, output: formatOut(buf, r.outputEnc || 'utf8'), size: buf.length };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
+ipcMain.handle('cryptVerify', async (event, req) => {
+  try {
+    const r = req || {};
+    const buf = runPipeline(r.plain, r.inputEnc, r.steps);
+    const got = formatOut(buf, r.expectedEnc || 'utf8');
+    const expected = String(r.expected || '');
+    const norm = (x) => String(x).replace(/\s+/g, '');
+    const a = norm(got), b = norm(expected);
+    let diff = -1;
+    if (a !== b) {
+      const n = Math.min(a.length, b.length);
+      for (let i = 0; i < n; i++) { if (a[i] !== b[i]) { diff = i; break; } }
+      if (diff < 0) diff = n;
+    }
+    return { ok: true, output: got, match: a === b, gotLen: got.length, expLen: expected.length, diff };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
+ipcMain.handle('cryptCiphers', async () => {
+  const list = crypto.getCiphers();
+  return {
+    aes: list.filter((c) => c.startsWith('aes-')),
+    des: list.filter((c) => c.startsWith('des-')),
+    sm4: list.filter((c) => c.startsWith('sm4-')),
+    hashes: crypto.getHashes().filter((h) => ['md5', 'sha1', 'sha256', 'sha512', 'sm3'].includes(h))
+  };
+});
+
 /* ---------------- 抓包 / 加密探针（内嵌浏览器 + CDP） ---------------- */
 let capWin = null;
 const capBodies = new Map();

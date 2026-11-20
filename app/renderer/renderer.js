@@ -56,6 +56,7 @@ function switchView(name) {
   if (name === 'snapshot') initSnapshotView();
   if (name === 'startup') initStartupView();
   if (name === 'cap') initCapView();
+  if (name === 'crypt') initCryptView();
 }
 
 /* ---------------- 网络修复 ---------------- */
@@ -701,6 +702,18 @@ function bindEvents() {
   $('btnCapDetailClose').addEventListener('click', () => { $('capDetail').hidden = true; });
   document.querySelectorAll('#view-cap .share-tab').forEach(b => b.addEventListener('click', () => switchCapTab(b.dataset.ctab)));
   window.api.onCapEvent(onCapEvent);
+  // 加解密
+  $('btnCryptRun').addEventListener('click', runCrypt);
+  $('btnCryptVerify').addEventListener('click', verifyCrypt);
+  $('btnCryptClear').addEventListener('click', () => { cryptState.steps = []; renderCrypt(); });
+  $('btnCryptCopy').addEventListener('click', async () => { const ok = await window.api.copyText($('cryptOutput').textContent); toast(ok ? '已复制结果' : '复制失败', ok ? 'ok' : 'err'); });
+  $('btnCryptFile').addEventListener('click', () => $('cryptFile').click());
+  $('cryptFile').addEventListener('change', readCryptFile);
+  $('btnCryptSave').addEventListener('click', saveCryptScheme);
+  $('btnCryptLoad').addEventListener('click', loadCryptScheme);
+  $('btnCryptFromCap').addEventListener('click', cryptFromCapture);
+  $('btnCryptFromProbe').addEventListener('click', cryptFromProbe);
+  document.querySelectorAll('.crypt-add [data-add]').forEach(b => b.addEventListener('click', () => addCryptStep(b.dataset.add)));
   $('btnPrnClearAll').addEventListener('click', clearAllPrinters);
   $('btnPrnSpooler').addEventListener('click', restartSpooler);
   $('btnSmbExport').addEventListener('click', exportSharePerms);
@@ -828,7 +841,7 @@ async function boot() {
   applySavedSysCols();
 
   const hash = (location.hash || '').replace('#', '');
-  const startView = ['network', 'nm', 'clean', 'big', 'bsod', 'audit', 'sys', 'share', 'users', 'cred', 'snapshot', 'startup', 'cap', 'settings'].includes(hash) ? hash : 'network';
+  const startView = ['network', 'nm', 'clean', 'big', 'bsod', 'audit', 'sys', 'share', 'users', 'cred', 'snapshot', 'startup', 'cap', 'crypt', 'settings'].includes(hash) ? hash : 'network';
   switchView(startView);
 
   if (state.settings.autoScan) {
@@ -2711,6 +2724,8 @@ const capState = { entries: [], probes: [], tab: 'req', selected: null, probeOn:
 
 function initCapView() { renderCap(); }
 
+function initCryptView() { renderCrypt(); }
+
 function switchCapTab(tab) {
   capState.tab = tab;
   document.querySelectorAll('#view-cap .share-tab').forEach(b => b.classList.toggle('active', b.dataset.ctab === tab));
@@ -2847,4 +2862,191 @@ function exportHar() {
     if (r && r.ok) toast('已导出 HAR：' + r.file, 'ok');
     else if (r && !r.cancelled) toast('导出失败：' + (r.msg || ''), 'err');
   });
+}
+
+
+/* ---------------- 加解密工作台 ---------------- */
+const cryptState = { steps: [] };
+
+function addCryptStep(type) {
+  if (type === 'aes' || type === 'des' || type === '3des' || type === 'sm4') {
+    cryptState.steps.push({ type, dir: 'decrypt', mode: 'cbc', key: '', keyEnc: 'utf8', iv: '', ivEnc: 'utf8', padding: 'auto' });
+  } else if (type === 'rsa') {
+    cryptState.steps.push({ type, dir: 'decrypt', padding: 'pkcs1', key: '' });
+  } else if (type === 'hash') {
+    cryptState.steps.push({ type, alg: 'sha256' });
+  } else if (type === 'hmac') {
+    cryptState.steps.push({ type, alg: 'sha256', key: '', keyEnc: 'utf8' });
+  } else {
+    cryptState.steps.push({ type, dir: 'decode' });
+  }
+  renderCrypt();
+}
+
+function cryptStepEl(step, i) {
+  const box = document.createElement('div');
+  box.className = 'crypt-step' + (step.enabled === false ? ' off' : '');
+  const idx = document.createElement('b');
+  idx.textContent = '#' + (i + 1);
+  box.appendChild(idx);
+
+  const mk = (tag, cls, val, ph, onChange) => {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (val !== undefined && val !== null) el.value = val;
+    if (ph) el.placeholder = ph;
+    el.addEventListener('input', () => onChange(el.value));
+    return el;
+  };
+  const sel = (opts, val, onChange) => {
+    const s = document.createElement('select');
+    opts.forEach(([v, label]) => { const o = document.createElement('option'); o.value = v; o.textContent = label; s.appendChild(o); });
+    s.value = val;
+    s.addEventListener('change', () => onChange(s.value));
+    return s;
+  };
+  const typeLabel = { aes: 'AES', des: 'DES', '3des': '3DES', sm4: 'SM4', rsa: 'RSA', hash: '哈希', hmac: 'HMAC', b64: 'Base64', hex: 'Hex', url: 'URL' }[step.type] || step.type;
+  const tag = document.createElement('span');
+  tag.className = 'crypt-tag';
+  tag.textContent = typeLabel;
+  box.appendChild(tag);
+
+  if (['aes', 'des', '3des', 'sm4'].includes(step.type)) {
+    box.appendChild(sel([['decrypt', '解密'], ['encrypt', '加密']], step.dir, v => { step.dir = v; }));
+    box.appendChild(sel([['cbc', 'CBC'], ['ecb', 'ECB'], ['ctr', 'CTR'], ['cfb', 'CFB'], ['ofb', 'OFB'], ['gcm', 'GCM']], step.mode, v => { step.mode = v; renderCrypt(); }));
+    box.appendChild(mk('input', 'k', step.key, 'key', v => { step.key = v; }));
+    box.appendChild(sel([['utf8', 'utf8'], ['hex', 'hex'], ['base64', 'base64']], step.keyEnc, v => { step.keyEnc = v; }));
+    if (step.mode !== 'ecb') {
+      box.appendChild(mk('input', 'iv', step.iv, 'iv', v => { step.iv = v; }));
+      box.appendChild(sel([['utf8', 'utf8'], ['hex', 'hex'], ['base64', 'base64']], step.ivEnc, v => { step.ivEnc = v; }));
+    }
+    box.appendChild(sel([['auto', 'PKCS7'], ['none', '不填充']], step.padding, v => { step.padding = v; }));
+    if (step.mode === 'gcm') {
+      box.appendChild(mk('input', 'iv', step.authTag, 'authTag(hex)', v => { step.authTag = v; }));
+      box.appendChild(mk('input', 'iv', step.aad, 'AAD', v => { step.aad = v; }));
+    }
+  } else if (step.type === 'rsa') {
+    box.appendChild(sel([['decrypt', '私钥解密'], ['encrypt', '公钥加密'], ['sign', '私钥签名'], ['verify', '公钥验签']], step.dir, v => { step.dir = v; renderCrypt(); }));
+    if (step.dir === 'encrypt' || step.dir === 'decrypt') {
+      box.appendChild(sel([['pkcs1', 'PKCS1'], ['oaep', 'OAEP-SHA256']], step.padding, v => { step.padding = v; }));
+    }
+    if (step.dir === 'verify') {
+      box.appendChild(mk('input', 'k', step.signature, '签名(base64)', v => { step.signature = v; }));
+    }
+    const ta = document.createElement('textarea');
+    ta.className = 'rsakey'; ta.value = step.key || ''; ta.placeholder = 'PEM 密钥';
+    ta.addEventListener('input', () => { step.key = ta.value; });
+    box.appendChild(ta);
+  } else if (step.type === 'hash') {
+    box.appendChild(sel([['md5', 'MD5'], ['sha1', 'SHA1'], ['sha256', 'SHA256'], ['sha512', 'SHA512']], step.alg, v => { step.alg = v; }));
+  } else if (step.type === 'hmac') {
+    box.appendChild(sel([['sha256', 'HMAC-SHA256'], ['sha1', 'HMAC-SHA1'], ['md5', 'HMAC-MD5']], step.alg, v => { step.alg = v; }));
+    box.appendChild(mk('input', 'k', step.key, 'key', v => { step.key = v; }));
+    box.appendChild(sel([['utf8', 'utf8'], ['hex', 'hex'], ['base64', 'base64']], step.keyEnc, v => { step.keyEnc = v; }));
+  } else {
+    box.appendChild(sel([['decode', '解码'], ['encode', '编码']], step.dir, v => { step.dir = v; }));
+  }
+
+  const tools = document.createElement('span');
+  tools.className = 'crypt-tools';
+  const mkBtn = (label, title, fn) => {
+    const b = document.createElement('button');
+    b.className = 'btn ghost tiny'; b.textContent = label; b.title = title || '';
+    b.addEventListener('click', fn);
+    tools.appendChild(b);
+  };
+  mkBtn('↑', '上移', () => { if (i > 0) { const a = cryptState.steps; [a[i - 1], a[i]] = [a[i], a[i - 1]]; renderCrypt(); } });
+  mkBtn('↓', '下移', () => { const a = cryptState.steps; if (i < a.length - 1) { [a[i + 1], a[i]] = [a[i], a[i + 1]]; renderCrypt(); } });
+  mkBtn('复制', '复制该步骤', () => { cryptState.steps.splice(i + 1, 0, JSON.parse(JSON.stringify(step))); renderCrypt(); });
+  mkBtn(step.enabled === false ? '启用' : '停用', '临时跳过该步骤', () => { step.enabled = step.enabled === false ? true : false; renderCrypt(); });
+  mkBtn('删除', '删除该步骤', () => { cryptState.steps.splice(i, 1); renderCrypt(); });
+  box.appendChild(tools);
+  return box;
+}
+
+function renderCrypt() {
+  const box = $('cryptSteps');
+  if (!cryptState.steps.length) { box.innerHTML = '<div class="empty-tip">还没有步骤：用下面的按钮添加（顺序即执行顺序）</div>'; return; }
+  box.innerHTML = '';
+  cryptState.steps.forEach((s, i) => box.appendChild(cryptStepEl(s, i)));
+}
+
+function cryptReq(extra) {
+  return Object.assign({
+    input: $('cryptInput').value,
+    inputEnc: $('cryptInEnc').value,
+    outputEnc: $('cryptOutEnc').value,
+    steps: cryptState.steps
+  }, extra || {});
+}
+
+async function runCrypt() {
+  if (!cryptState.steps.length) { toast('先添加至少一个步骤', 'err'); return; }
+  const r = await window.api.cryptRun(cryptReq());
+  $('cryptOutput').textContent = r.ok ? (r.output + '\n\n（' + r.size + ' 字节）') : ('失败：' + r.error);
+  if (!r.ok) toast('运行失败：' + r.error, 'err');
+}
+
+async function verifyCrypt() {
+  const expected = $('cryptExpected').value;
+  if (!expected) { toast('请填写预期密文', 'err'); return; }
+  const r = await window.api.cryptVerify(cryptReq({ plain: $('cryptInput').value, expected, expectedEnc: $('cryptOutEnc').value }));
+  if (!r.ok) { $('cryptOutput').textContent = '失败：' + r.error; return; }
+  $('cryptOutput').textContent = (r.match ? '✅ 一致：算法与参数正确\n\n' : ('❌ 不一致（我算出 ' + r.gotLen + ' 字符，预期 ' + r.expLen + '；首个差异位置 ' + (r.diff >= 0 ? r.diff : '长度不同') + '）\n\n')) + r.output;
+  toast(r.match ? '验证通过' : '不一致', r.match ? 'ok' : 'err');
+}
+
+function cryptFromCapture() {
+  const e = capState.entries.find(x => x.id === capState.selected);
+  if (!e) { toast('先在「请求」里点一条记录', 'err'); return; }
+  $('cryptInput').value = e.postData || e.body || '';
+  $('cryptInEnc').value = 'utf8';
+  toast('已导入该请求的' + (e.postData ? '请求体' : '响应体'), 'ok');
+}
+
+function cryptFromProbe() {
+  const p = capState.probes.slice().reverse().find(x => x.data && (x.data.key || x.data.output || x.data.result || x.data.input));
+  if (!p) { toast('还没有可用的探针事件', 'err'); return; }
+  const d = p.data;
+  if (d.input) { $('cryptInput').value = d.input; $('cryptInEnc').value = 'utf8'; }
+  const cipher = cryptState.steps.find(s => ['aes', 'des', '3des', 'sm4'].includes(s.type));
+  if (cipher && d.key) { cipher.key = String(d.key); cipher.keyEnc = 'utf8'; }
+  if (d.output || d.result) { $('cryptExpected').value = String(d.output || d.result); }
+  renderCrypt();
+  toast('已从探针带入参数，请人工核对 key/iv', 'ok');
+}
+
+
+async function readCryptFile(ev) {
+  const f = ev.target.files && ev.target.files[0];
+  if (!f) return;
+  const text = await f.text();
+  $('cryptInput').value = text;
+  $('cryptInEnc').value = 'utf8';
+  toast('已导入 ' + f.name + '（' + text.length + ' 字符）', 'ok');
+  ev.target.value = '';
+}
+
+function saveCryptScheme() {
+  const name = window.prompt('方案名称', '方案-' + new Date().toISOString().slice(0, 10));
+  if (!name) return;
+  let all = {};
+  try { all = JSON.parse(localStorage.getItem('cryptSchemes') || '{}'); } catch (e) {}
+  all[name] = { steps: cryptState.steps, inEnc: $('cryptInEnc').value, outEnc: $('cryptOutEnc').value };
+  localStorage.setItem('cryptSchemes', JSON.stringify(all));
+  toast('已保存方案：' + name, 'ok');
+}
+
+function loadCryptScheme() {
+  let all = {};
+  try { all = JSON.parse(localStorage.getItem('cryptSchemes') || '{}'); } catch (e) {}
+  const names = Object.keys(all);
+  if (!names.length) { toast('还没有保存的方案', 'err'); return; }
+  const name = window.prompt('输入方案名称\n\n已保存：' + names.join('、'), names[0]);
+  if (!name || !all[name]) return;
+  cryptState.steps = all[name].steps || [];
+  $('cryptInEnc').value = all[name].inEnc || 'utf8';
+  $('cryptOutEnc').value = all[name].outEnc || 'utf8';
+  renderCrypt();
+  toast('已加载方案：' + name, 'ok');
 }
