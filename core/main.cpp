@@ -3821,9 +3821,9 @@ static std::string HardenJson(const std::string& action) {
     } else if (action == "smbport") {
         DWORD c0 = 0, c1 = 0;
         RunCmd(L"netsh advfirewall firewall delete rule name=\"SafeCenter-Block-SMB445\"", &c0);
-        std::string o = RunCmd(L"netsh advfirewall firewall add rule name=\"SafeCenter-Block-SMB445\" dir=in action=block protocol=TCP localport=445", &c1);
+        std::string o = RunCmd(L"netsh advfirewall firewall add rule name=\"SafeCenter-Block-SMB445\" dir=in action=block protocol=TCP localport=445 profile=public", &c1);
         ok = (c1 == 0);
-        msg = ok ? "已添加防火墙入站规则：阻止 TCP 445" : ("添加规则失败: " + FromAcp(o).substr(0, 60));
+        msg = ok ? "已添加防火墙规则：仅在「公用网络」下阻止 TCP 445（局域网共享不受影响）" : ("添加规则失败: " + FromAcp(o).substr(0, 60));
     } else if (action == "pwd") {
         DWORD c = 0;
         std::string o = RunCmd(L"net accounts /minpwlen:8", &c);
@@ -3872,8 +3872,8 @@ static std::string HardenAllJson() {
 
     DWORD c0 = 0, c3 = 0;
     RunCmd(L"netsh advfirewall firewall delete rule name=\"SafeCenter-Block-SMB445\"", &c0);
-    RunCmd(L"netsh advfirewall firewall add rule name=\"SafeCenter-Block-SMB445\" dir=in action=block protocol=TCP localport=445", &c3);
-    add("smbport", c3 == 0, c3 == 0 ? "已添加防火墙规则：阻断 TCP 445 入站" : "添加规则失败", false);
+    RunCmd(L"netsh advfirewall firewall add rule name=\"SafeCenter-Block-SMB445\" dir=in action=block protocol=TCP localport=445 profile=public", &c3);
+    add("smbport", c3 == 0, c3 == 0 ? "已添加防火墙规则：仅在公用网络下阻断 TCP 445（局域网共享不受影响）" : "添加规则失败", false);
 
     DWORD c4 = 0;
     RunCmd(L"net accounts /minpwlen:8", &c4);
@@ -4613,7 +4613,7 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     if (!args.empty() && args[0] == "--version") {
-        std::cout << "{\"version\":\"2.4.4\"}" << std::endl;
+        std::cout << "{\"version\":\"2.4.5\"}" << std::endl;
         WSACleanup();
         return 0;
     }
