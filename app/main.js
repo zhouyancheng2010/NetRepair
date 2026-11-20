@@ -75,8 +75,11 @@ function createWindow() {
   const saved = readSettings().windowBounds || {};
   const maxW = Math.max(900, area.width - 40);
   const maxH = Math.max(680, area.height - 40);
-  const width = Math.min(Math.max(980, Number.isInteger(saved.width) ? saved.width : 1120), maxW);
-  const height = Math.min(Math.max(700, Number.isInteger(saved.height) ? saved.height : 720), maxH);
+  // 旧版本存的 960x640 会让界面显得局促，低于下限时直接用新的默认尺寸
+  const savedW = Number.isInteger(saved.width) ? saved.width : 0;
+  const savedH = Number.isInteger(saved.height) ? saved.height : 0;
+  const width = Math.min(savedW >= 1000 ? savedW : 1120, maxW);
+  const height = Math.min(savedH >= 680 ? savedH : 720, maxH);
 
   let x = Number.isInteger(saved.x) ? saved.x : Math.round(area.x + (area.width - width) / 2);
   let y = Number.isInteger(saved.y) ? saved.y : Math.round(area.y + (area.height - height) / 2);
