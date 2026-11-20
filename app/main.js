@@ -768,6 +768,19 @@ ipcMain.handle('smbAction', async (event, req) => {
   return r;
 });
 
+ipcMain.handle('startupStatus', async () => runPSJson('startup.ps1', ['-Mode', 'status'], false));
+
+ipcMain.handle('startupAction', async (event, req) => {
+  const rf = writeReq(req || {});
+  const id = String((req || {}).id || '');
+  // 只有 HKLM 与计划任务需要管理员；HKCU/启动文件夹普通权限即可，避免每次都弹 UAC
+  const needsAdmin = id.startsWith('HKLM|') || id.startsWith('task|');
+  const r = await runPSJson('startup.ps1', ['-Mode', 'action', '-Json', rf], needsAdmin);
+  try { fs.unlinkSync(rf); } catch (e) {}
+  auditSys('startup', String((req || {}).action || '') + ' ' + String((req || {}).id || ''), { ok: !!(r && r.ok), error: (r && r.msg) || (r && r.error) || '' });
+  return r;
+});
+
 ipcMain.handle('snapshotExport', async (event, opts) => {
   const o = opts || {};
   const secs = Array.isArray(o.sections) && o.sections.length ? o.sections.join(',') : 'tasks,drives,printers,firewall,hosts,power,shell,software,network';

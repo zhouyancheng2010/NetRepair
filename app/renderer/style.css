@@ -824,3 +824,6 @@ body.col-resizing * { cursor: col-resize !important; }
 .snap-sections label { display: flex; align-items: center; gap: 5px; font-size: 12px; color: #5b6b80; cursor: pointer; }
 .snap-sections input { accent-color: #2e7cce; }
 .sys-thead.snap, .sys-row.snap { grid-template-columns: 150px 110px minmax(200px,1fr); }
+
+.sys-thead.startup, .sys-row.startup { grid-template-columns: 190px minmax(220px,1fr) 150px 70px 100px; }
+.sys-row.startup { height: auto; min-height: 40px; padding-top: 6px; padding-bottom: 6px; }

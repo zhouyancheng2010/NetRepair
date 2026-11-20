@@ -102,6 +102,8 @@ contextBridge.exposeInMainWorld('api', {
   credAction: (req) => ipcRenderer.invoke('credAction', req),
   credExport: (opts) => ipcRenderer.invoke('credExport', opts),
   credImport: (opts) => ipcRenderer.invoke('credImport', opts),
+  startupStatus: () => ipcRenderer.invoke('startupStatus'),
+  startupAction: (req) => ipcRenderer.invoke('startupAction', req),
   snapshotExport: (opts) => ipcRenderer.invoke('snapshotExport', opts),
   snapshotImport: (opts) => ipcRenderer.invoke('snapshotImport', opts),
   copyText: (t) => ipcRenderer.invoke('copyText', t),

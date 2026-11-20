@@ -54,6 +54,7 @@ function switchView(name) {
   if (name === 'users') initUsersView();
   if (name === 'cred') initCredView();
   if (name === 'snapshot') initSnapshotView();
+  if (name === 'startup') initStartupView();
 }
 
 /* ---------------- 网络修复 ---------------- */
@@ -709,6 +710,8 @@ function bindEvents() {
   $('btnSnapExport').addEventListener('click', exportSnapshot);
   $('btnSnapPreview').addEventListener('click', () => importSnapshot(true));
   $('btnSnapImport').addEventListener('click', () => importSnapshot(false));
+  // 启动项
+  $('btnStartupRefresh').addEventListener('click', () => { startupState.data = null; loadStartup(); });
   $('btnHarden').addEventListener('click', runHarden);
   $('btnBsodQuick').addEventListener('click', () => runBsodFix('quick'));
   $('btnBsodSfc').addEventListener('click', () => runBsodFix('sfc'));
@@ -814,7 +817,7 @@ async function boot() {
   applySavedSysCols();
 
   const hash = (location.hash || '').replace('#', '');
-  const startView = ['network', 'nm', 'clean', 'big', 'bsod', 'audit', 'sys', 'share', 'users', 'cred', 'snapshot', 'settings'].includes(hash) ? hash : 'network';
+  const startView = ['network', 'nm', 'clean', 'big', 'bsod', 'audit', 'sys', 'share', 'users', 'cred', 'snapshot', 'startup', 'settings'].includes(hash) ? hash : 'network';
   switchView(startView);
 
   if (state.settings.autoScan) {
@@ -2565,4 +2568,59 @@ async function importSnapshot(dryRun) {
   $('snapLast').textContent = dryRun ? '预演完成' : '导入完成';
   $('snapLastSub').textContent = r.file || '';
   toast(dryRun ? '预演完成，未修改系统' : '导入完成', r.ok ? 'ok' : 'err');
+}
+
+
+/* ---------------- 启动项 ---------------- */
+const startupState = { data: null, loading: false };
+
+function initStartupView() { if (!startupState.data) loadStartup(); else renderStartup(); }
+
+async function loadStartup() {
+  if (startupState.loading) return;
+  startupState.loading = true;
+  $('startupRows').innerHTML = '<div class="empty-tip">读取中…</div>';
+  try {
+    const d = await window.api.startupStatus();
+    if (!d || d.error) { toast('读取启动项失败：' + ((d && d.error) || ''), 'err'); $('startupRows').innerHTML = '<div class="empty-tip">读取失败</div>'; return; }
+    startupState.data = d;
+    renderStartup();
+  } finally { startupState.loading = false; }
+}
+
+function renderStartup() {
+  const d = startupState.data; if (!d) return;
+  const items = d.items || [];
+  $('startupTotal').textContent = items.length;
+  const off = items.filter(x => !x.enabled).length;
+  $('startupOff').textContent = off;
+  $('startupSrc').textContent = new Set(items.map(x => x.source)).size + ' 类';
+
+  const box = $('startupRows'); box.innerHTML = '';
+  if (!items.length) { box.innerHTML = '<div class="empty-tip">没有启动项</div>'; return; }
+  const frag = document.createDocumentFragment();
+  items.forEach(it => {
+    const row = document.createElement('div'); row.className = 'sys-row startup';
+    const n = document.createElement('div'); n.className = 'cell name'; n.textContent = it.name; n.title = it.name; row.appendChild(n);
+    const c = document.createElement('div'); c.className = 'cell'; c.style.cssText = 'font-size:11.5px;color:#5b6b80;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'; c.textContent = it.command || '—'; c.title = it.command || ''; row.appendChild(c);
+    const s = document.createElement('div'); s.className = 'cell muted'; s.textContent = it.source; row.appendChild(s);
+    const st = document.createElement('div'); st.className = 'cell';
+    const dot = document.createElement('span'); dot.className = 'sec-dot ' + (it.enabled ? 'on' : 'off');
+    const txt = document.createElement('span'); txt.textContent = it.enabled ? '启用' : '已禁用'; txt.style.marginLeft = '6px';
+    st.append(dot, txt); row.appendChild(st);
+    const act = document.createElement('div'); act.className = 'cell act';
+    act.appendChild(tinyBtn(it.enabled ? '禁用' : '启用', () => toggleStartup(it)));
+    row.appendChild(act);
+    frag.appendChild(row);
+  });
+  box.appendChild(frag);
+}
+
+async function toggleStartup(it) {
+  const action = it.enabled ? 'disable' : 'enable';
+  if (!window.confirm(`${action === 'disable' ? '禁用' : '启用'}「${it.name}」？\n\n来源：${it.source}`)) return;
+  const r = await window.api.startupAction({ action, id: it.id });
+  toast((r && r.msg) || '操作完成', r && r.ok ? 'ok' : 'err');
+  startupState.data = null;
+  loadStartup();
 }

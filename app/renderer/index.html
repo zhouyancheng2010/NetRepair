@@ -108,6 +108,13 @@
           </svg>
           <span>快照</span>
         </button>
+        <button class="nav-item" data-view="startup">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v9"/><path d="M6.5 6.5a8 8 0 1 0 11 0"/>
+          </svg>
+          <span>启动项</span>
+        </button>
         <button class="nav-item" data-view="settings">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
                stroke-linecap="round" stroke-linejoin="round">
@@ -119,7 +126,7 @@
       </nav>
 
       <div class="rail-foot">
-        <span class="pill subtle" id="verPill">v2.4.8</span>
+        <span class="pill subtle" id="verPill">v2.4.9</span>
       </div>
     </aside>
 
@@ -602,6 +609,28 @@
           </div>
         </section>
 
+        <!-- ============ 启动项 ============ -->
+        <section class="view" id="view-startup">
+          <div class="share-body">
+            <div class="share-cards">
+              <div class="share-card"><span>启动项总数</span><b id="startupTotal">—</b><small>注册表 Run / 启动文件夹 / 计划任务</small></div>
+              <div class="share-card"><span>已禁用</span><b id="startupOff">—</b><small>可在列表里一键恢复</small></div>
+              <div class="share-card"><span>来源</span><b id="startupSrc">—</b><small>禁用前自动记录原值</small></div>
+            </div>
+            <div class="share-tabs">
+              <button class="share-tab active">开机启动项</button>
+              <div class="share-actions">
+                <button class="btn ghost small" id="btnStartupRefresh">刷新</button>
+              </div>
+            </div>
+            <div class="sys-table" id="startupTable">
+              <div class="sys-thead startup"><span>名称</span><span>命令 / 路径</span><span>来源</span><span>状态</span><span class="act-col">操作</span></div>
+              <div class="sys-rows" id="startupRows"><div class="empty-tip">加载中…</div></div>
+            </div>
+            <div class="hint" style="margin-top:8px">说明：注册表项禁用后原值会记录到 `%APPDATA%\safe-center\startup-disabled.json`，可随时恢复；计划任务用系统禁用接口。</div>
+          </div>
+        </section>
+
         <!-- ============ 设置 ============ -->
         <section class="view" id="view-settings">
           <div class="settings-body">
@@ -727,7 +756,7 @@
             <div class="set-group">
               <div class="set-group-title">关于</div>
               <div class="about-grid">
-                <div class="about-item"><span>版本</span><b id="aboutVer">2.4.8</b></div>
+                <div class="about-item"><span>版本</span><b id="aboutVer">2.4.9</b></div>
                 <div class="about-item"><span>构建时间</span><b id="aboutBuild">—</b></div>
                 <div class="about-item"><span>核心</span><b>Native C++ (Win32)</b></div>
                 <div class="about-item"><span>后端</span><b id="aboutCore">检测中…</b></div>
