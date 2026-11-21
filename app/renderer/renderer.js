@@ -701,6 +701,8 @@ function bindEvents() {
   $('btnCapHar').addEventListener('click', exportHar);
   $('btnCapDetailClose').addEventListener('click', () => { $('capDetail').hidden = true; });
   document.querySelectorAll('#view-cap .share-tab').forEach(b => b.addEventListener('click', () => switchCapTab(b.dataset.ctab)));
+  $('probeFilterQ').addEventListener('input', () => { capState.probeFilter.q = $('probeFilterQ').value.trim().toLowerCase(); if (capState.tab === 'probe') renderCapProbes(); });
+  $('probeFilterType').addEventListener('change', () => { capState.probeFilter.type = $('probeFilterType').value; if (capState.tab === 'probe') renderCapProbes(); });
   window.api.onCapEvent(onCapEvent);
   // 加解密
   $('btnCryptRun').addEventListener('click', runCrypt);
@@ -2722,7 +2724,7 @@ async function setDefaultPrinter(name) {
 
 
 /* ---------------- 抓包 / 加密探针 ---------------- */
-const capState = { entries: [], probes: [], tab: 'req', selected: null, probeOn: true };
+const capState = { entries: [], probes: [], tab: 'req', selected: null, probeOn: true, probeFilter: { q: '', type: 'all' } };
 
 function initCapView() { renderCap(); }
 
@@ -2806,11 +2808,25 @@ function showCapDetail(e) {
   renderCapEntries();
 }
 
+function capProbeMatches(p, q, type) {
+  if (type !== 'all' && p.type !== type) return false;
+  if (!q) return true;
+  const d = p.data || {};
+  const hay = [p.type, d.op, d.alg, d.algo, d.algoName, d.url, d.method, d.input, d.outputStr, d.output, d.keyStr,
+    d.outputB64Full, d.outputB64, d.outputHex, d.signatureHex, d.publicKey].filter(Boolean).join(' ').toLowerCase();
+  return hay.indexOf(q) >= 0;
+}
+
 function renderCapProbes() {
   const box = $('capProbeRows'); box.innerHTML = '';
-  if (!capState.probes.length) { box.innerHTML = '<div class="empty-tip">探针会记录 fetch/XHR、WebCrypto、CryptoJS、JSEncrypt、sm-crypto、btoa/atob 的调用</div>'; return; }
+  if (!capState.probes.length) { box.innerHTML = '<div class="empty-tip">探针会记录 fetch/XHR、WebCrypto、CryptoJS、JSEncrypt、sm-crypto、btoa/atob 的调用</div>'; if ($('probeFilterInfo')) $('probeFilterInfo').textContent = '—'; return; }
+  const q = capState.probeFilter.q;
+  const type = capState.probeFilter.type;
+  const list = capState.probes.filter(p => capProbeMatches(p, q, type));
+  if ($('probeFilterInfo')) $('probeFilterInfo').textContent = '显示 ' + list.length + ' / ' + capState.probes.length + ' 条';
+  if (!list.length) { box.innerHTML = '<div class="empty-tip">没有匹配的探针事件</div>'; return; }
   const frag = document.createDocumentFragment();
-  capState.probes.slice(-500).forEach(p => {
+  list.slice(-500).forEach(p => {
     const row = document.createElement('div'); row.className = 'sys-row probe';
     const time = document.createElement('div'); time.className = 'cell muted';
     time.textContent = new Date(p.t).toLocaleTimeString(); row.appendChild(time);
@@ -3316,8 +3332,10 @@ async function exportSchemeFile() {
   if (cryptState.steps.length) {
     list.push({ version: 2, name: '当前方案-' + new Date().toISOString().slice(0, 16).replace('T', ' '), createdAt: new Date().toISOString(), note: '导出时的工作台当前步骤', inputEnc: $('cryptInEnc').value, outputEnc: $('cryptOutEnc').value, steps: cryptState.steps });
   }
-  const json = JSON.stringify({ version: 2, schemes: list }, null, 2);
-  const r = await window.api.schemeExportFile({ name: '加解密方案', json });
+  const redact = window.confirm('导出时是否脱敏？\n\n确定 = 脱敏（去掉口令、密钥、私钥、签名等敏感值，保留结构与算法）\n取消 = 完整导出（含敏感值）');
+  const outList = redact ? list.map(redactScheme) : list;
+  const json = JSON.stringify({ version: 2, redacted: redact, schemes: outList }, null, 2);
+  const r = await window.api.schemeExportFile({ name: redact ? '加解密方案-脱敏' : '加解密方案', json });
   if (r && r.ok) toast('已导出 ' + list.length + ' 个方案：' + r.file, 'ok');
   else if (r && !r.cancelled) toast('导出失败：' + (r.msg || ''), 'err');
 }
@@ -3336,4 +3354,23 @@ async function importSchemeFile() {
   });
   localStorage.setItem('cryptSchemes', JSON.stringify(all));
   toast('已导入：新增 ' + added + '，替换 ' + replaced, 'ok');
+}
+
+
+const REDACT_KEYS = ['password', 'key', 'privateKey', 'signature', 'authTag'];
+function redactScheme(s) {
+  const clone = JSON.parse(JSON.stringify(s || {}));
+  clone.redacted = true;
+  clone.steps = (clone.steps || []).map(st => {
+    const copy = Object.assign({}, st);
+    REDACT_KEYS.forEach(k => {
+      if (copy[k] !== undefined && copy[k] !== '') {
+        copy[k + 'OriginalLength'] = String(copy[k]).length;
+        copy[k] = '<已脱敏>';
+      }
+    });
+    if (copy.keySource === 'kdf' && copy.password === '<已脱敏>') copy.kdfNote = '需要使用者自行填写口令';
+    return copy;
+  });
+  return clone;
 }

@@ -141,7 +141,7 @@
       </nav>
 
       <div class="rail-foot">
-        <span class="pill subtle" id="verPill">v2.4.21</span>
+        <span class="pill subtle" id="verPill">v2.4.22</span>
       </div>
     </aside>
 
@@ -682,6 +682,20 @@
               <pre id="capDetailBody"></pre>
             </div>
             <div class="sys-table" id="capProbeTable" hidden>
+              <div class="share-test-form" style="padding:8px 12px">
+                <input id="probeFilterQ" class="inp" placeholder="过滤：URL / 类型 / 算法 / 明文 / 密文" />
+                <select id="probeFilterType" class="inp narrow">
+                  <option value="all">全部类型</option>
+                  <option value="crypto.subtle">WebCrypto</option>
+                  <option value="cryptojs">CryptoJS</option>
+                  <option value="sm2">SM2</option>
+                  <option value="sm4">SM4</option>
+                  <option value="fetch">fetch</option>
+                  <option value="xhr">XHR</option>
+                  <option value="base64">Base64</option>
+                </select>
+                <span class="hint" id="probeFilterInfo">—</span>
+              </div>
               <div class="sys-thead probe"><span>时间</span><span>类型</span><span>算法 / 操作</span><span>输入</span><span>输出</span><span class="act-col">操作</span></div>
               <div class="sys-rows" id="capProbeRows"><div class="empty-tip">探针会记录 fetch/XHR、WebCrypto、CryptoJS、JSEncrypt、sm-crypto、btoa/atob 的调用</div></div>
             </div>
@@ -865,7 +879,7 @@
             <div class="set-group">
               <div class="set-group-title">关于</div>
               <div class="about-grid">
-                <div class="about-item"><span>版本</span><b id="aboutVer">2.4.21</b></div>
+                <div class="about-item"><span>版本</span><b id="aboutVer">2.4.22</b></div>
                 <div class="about-item"><span>构建时间</span><b id="aboutBuild">—</b></div>
                 <div class="about-item"><span>核心</span><b>Native C++ (Win32)</b></div>
                 <div class="about-item"><span>后端</span><b id="aboutCore">检测中…</b></div>
