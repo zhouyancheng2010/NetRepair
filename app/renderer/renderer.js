@@ -2823,7 +2823,7 @@ function renderCapProbes() {
     out.textContent = String(p.data.outputStr || p.data.output || p.data.resultB64 || p.data.result || '').slice(0, 160);
     out.title = out.textContent; row.appendChild(out);
     const act = document.createElement('div'); act.className = 'cell act';
-    if (isUsableProbe(p)) act.appendChild(tinyBtn('带入工作台', () => applyProbeToCrypt(p)));
+    if (isUsableProbe(p)) act.appendChild(tinyBtn('带入工作台', () => { applyProbeToCrypt(p).catch((e) => toast('带入失败：' + e.message, 'err')); }));
     row.appendChild(act);
     frag.appendChild(row);
   });
@@ -2876,6 +2876,8 @@ function addCryptStep(type) {
     cryptState.steps.push({ type, dir: 'decrypt', mode: 'cbc', keySource: 'literal', key: '', keyEnc: 'utf8', iv: '', ivEnc: 'utf8', padding: 'auto', password: '', salt: '', saltEnc: 'utf8', kdfAlgo: 'evp-md5', iterations: 100000 });
   } else if (type === 'rsa') {
     cryptState.steps.push({ type, dir: 'decrypt', padding: 'pkcs1', key: '' });
+  } else if (type === 'sm2') {
+    cryptState.steps.push({ type, dir: 'verify', userId: '1234567812345678', publicKey: '', privateKey: '', signature: '', sigEnc: 'base64' });
   } else if (type === 'hash') {
     cryptState.steps.push({ type, alg: 'sha256' });
   } else if (type === 'hmac') {
@@ -2962,6 +2964,16 @@ function cryptStepEl(step, i) {
     ta.className = 'rsakey'; ta.value = step.key || ''; ta.placeholder = 'PEM 密钥（公钥或私钥）';
     ta.addEventListener('input', () => { step.key = ta.value; });
     box.appendChild(ta);
+  } else if (step.type === 'sm2') {
+    box.appendChild(sel([['verify', '验签'], ['sign', '签名']], step.dir, v => { step.dir = v; renderCrypt(); }));
+    box.appendChild(mk('input', 'k', step.userId, 'userId', v => { step.userId = v; }));
+    if (step.dir === 'verify') {
+      box.appendChild(mk('input', 'k', step.publicKey, '公钥 hex(04||x||y)', v => { step.publicKey = v; }));
+      box.appendChild(mk('input', 'iv', step.signature, '签名', v => { step.signature = v; }));
+      box.appendChild(sel([['base64', '签名=base64'], ['hex', '签名=hex']], step.sigEnc || 'base64', v => { step.sigEnc = v; }));
+    } else {
+      box.appendChild(mk('input', 'k', step.privateKey, '私钥 hex', v => { step.privateKey = v; }));
+    }
   } else if (step.type === 'hash') {
     box.appendChild(sel([['md5', 'MD5'], ['sha1', 'SHA1'], ['sha256', 'SHA256'], ['sha512', 'SHA512']], step.alg, v => { step.alg = v; }));
   } else if (step.type === 'hmac') {
@@ -3064,7 +3076,7 @@ function probeMode(algName, modeName) {
 }
 
 // 把一条探针事件还原成“反向步骤”：探针里加密 → 工作台解密；探针里解密 → 工作台加密
-function applyProbeToCrypt(p) {
+async function applyProbeToCrypt(p) {
   if (!isUsableProbe(p)) { toast('这条探针事件缺少 key 或密文，无法还原', 'err'); return; }
   const d = p.data;
   let step = null;
@@ -3091,14 +3103,32 @@ function applyProbeToCrypt(p) {
     const mode = probeMode('', d.mode);
     const keyB64 = d.keyB64 || '';
     const keyHex = d.keyHex || '';
-    cipherB64 = isEncrypt ? (d.outputB64 || '') : (d.inputB64 || (d.input ? btoa(d.input) : ''));
     plainText = isEncrypt ? d.input : (d.outputStr || '');
+    const ciphertext = isEncrypt ? (d.outputB64 || '') : (d.inputB64 || (d.input ? btoa(d.input) : ''));
+
+    // 口令模式：CryptoJS 输出带 Salted__ 头，salt 自动拆出并走 KDF
+    if (d.keyStr) {
+      const r = await window.api.cryptojsStep({ passphrase: d.keyStr, ciphertextB64: ciphertext, mode });
+      if (!r || !r.ok) { toast('口令模式还原失败：' + ((r && r.error) || ''), 'err'); return; }
+      cryptState.steps = [r.step];
+      $('cryptInput').value = r.ciphertextB64;
+      $('cryptInEnc').value = 'base64';
+      $('cryptOutEnc').value = 'utf8';
+      $('cryptExpected').value = plainText || '';
+      renderCrypt();
+      await runCrypt();
+      const got = $('cryptOutput').textContent.split('\n')[0];
+      toast(got === plainText ? '已按口令模式还原并解密成功（salt 已自动拆分）' : '已带入，但明文不一致，请核对口令/模式', got === plainText ? 'ok' : 'err');
+      return;
+    }
+
     if (!keyB64 && !keyHex) { toast('CryptoJS 事件没有 key，无法还原', 'err'); return; }
+    cipherB64 = ciphertext;
     step = {
       type, mode, dir: isEncrypt ? 'decrypt' : 'encrypt',
       key: keyB64 || keyHex, keyEnc: keyB64 ? 'base64' : 'hex',
       iv: d.ivB64 || '', ivEnc: 'base64',
-      padding: mode === 'ecb' ? 'auto' : 'auto'
+      padding: 'auto'
     };
   }
 
@@ -3122,7 +3152,7 @@ function applyProbeToCrypt(p) {
 function cryptFromProbe() {
   const p = capState.probes.slice().reverse().find(isUsableProbe);
   if (!p) { toast('还没有可用的探针事件（需要含 key 与密文）', 'err'); return; }
-  applyProbeToCrypt(p);
+  applyProbeToCrypt(p).catch((e) => toast('带入失败：' + e.message, 'err'));
 }
 
 async function readCryptFile(ev) {

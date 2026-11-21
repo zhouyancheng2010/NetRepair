@@ -777,6 +777,8 @@ const crypto = require('crypto');
 const kdf = require('./crypt/kdf');
 const rsa = require('./crypt/rsa');
 const sm4 = require('./crypt/sm4');
+const cryptojs = require('./crypt/cryptojs');
+const sm2 = require('./crypt/sm2');
 
 function decodeKey(value, enc) {
   const v = String(value || '');
@@ -823,6 +825,18 @@ function applyStep(buf, step) {
   if (type === 'hmac') {
     const key = decodeKey(s.key, s.keyEnc);
     return crypto.createHmac(String(s.alg || 'sha256'), key).update(buf).digest();
+  }
+  if (type === 'sm2') {
+    const userId = String(s.userId || '1234567812345678');
+    if (dir === 'verify') {
+      const sig = Buffer.from(String(s.signature || ''), s.sigEnc === 'hex' ? 'hex' : 'base64');
+      const ok = sm2.verify(buf.toString('utf8'), String(s.publicKey || ''), sig, { userId });
+      return Buffer.from(ok ? 'verified' : 'invalid', 'utf8');
+    }
+    if (dir === 'sign') {
+      return sm2.sign(buf.toString('utf8'), String(s.privateKey || ''), { userId });
+    }
+    throw new Error('未知 SM2 方向 ' + dir);
   }
   if (type === 'rsa') {
     const key = String(s.key || '');
@@ -924,6 +938,19 @@ ipcMain.handle('cryptVerify', async (event, req) => {
       if (diff < 0) diff = n;
     }
     return { ok: true, output: got, match: a === b, gotLen: got.length, expLen: expected.length, diff };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
+ipcMain.handle('cryptojsStep', async (event, req) => {
+  try {
+    const r = cryptojs.buildKdfStep({
+      passphrase: String((req || {}).passphrase || ''),
+      ciphertextB64: String((req || {}).ciphertextB64 || ''),
+      mode: String((req || {}).mode || 'cbc').toLowerCase()
+    });
+    return { ok: true, step: r.step, ciphertextB64: r.ciphertextB64, saltHex: r.saltHex };
   } catch (e) {
     return { ok: false, error: e.message };
   }
