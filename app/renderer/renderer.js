@@ -712,6 +712,7 @@ function bindEvents() {
   // 加解密
   $('btnCryptRun').addEventListener('click', runCrypt);
   $('btnCryptVerify').addEventListener('click', verifyCrypt);
+  $('btnCryptAuto').addEventListener('click', autoTryCrypt);
   $('btnCryptClear').addEventListener('click', () => { cryptState.steps = []; renderCrypt(); });
   $('btnCryptCopy').addEventListener('click', async () => { const ok = await window.api.copyText($('cryptOutput').textContent); toast(ok ? '已复制结果' : '复制失败', ok ? 'ok' : 'err'); });
   $('btnCryptFile').addEventListener('click', () => $('cryptFile').click());
@@ -3126,7 +3127,8 @@ function b64ToText(b) {
 function isUsableProbe(p) {
   const d = p && p.data;
   if (!d) return false;
-  if (p.type === 'crypto.subtle') return !!(d.keyB64 && (d.cipherB64 || d.resultB64) && (d.dataB64 || d.resultB64));
+  if (p.type === 'crypto.subtle') return !!(d.cipherB64 || d.resultB64 || d.dataB64);
+  if (p.type === 'jsencrypt') return !!(d.outputB64 || d.output);
   if (p.type === 'cryptojs') return !!(d.outputB64 || d.outputStr) && !!(d.keyB64 || d.keyHex || d.keyStr);
   if (p.type === 'sm2') return !!(d.publicKey || d.privateKey);
   if (p.type === 'sm4') return !!(d.keyB64 || d.keyHex) && !!(d.outputB64 || d.outputB64Full || d.outputStr);
@@ -3164,9 +3166,14 @@ async function applyProbeToCrypt(p) {
     const mode = probeMode(d.algoName, '');
     cipherB64 = isEncrypt ? (d.cipherB64 || d.resultB64) : d.dataB64;
     plainText = isEncrypt ? (d.dataStr || b64ToText(d.dataB64)) : (d.resultStr || b64ToText(d.resultB64));
+    let keyB64 = d.keyB64 || '';
+    if (!keyB64 && d.keyId) {
+      const imp = capState.probes.slice().reverse().find(x => x.type === 'crypto.importKey' && x.data && x.data.keyId === d.keyId && x.data.keyB64);
+      if (imp) keyB64 = imp.data.keyB64;
+    }
     step = {
       type, mode, dir: isEncrypt ? 'decrypt' : 'encrypt',
-      key: d.keyB64, keyEnc: 'base64',
+      key: keyB64, keyEnc: 'base64',
       iv: d.ivB64 || '', ivEnc: 'base64',
       padding: mode === 'gcm' ? 'none' : 'auto',
       authTag: mode === 'gcm' ? (d.authTagB64 || '') : '',
@@ -3279,12 +3286,29 @@ async function applyProbeToCrypt(p) {
     return;
   }
 
+  if (p.type === 'jsencrypt') {
+    const cipher = String(d.outputB64 || '');
+    const plain = String(d.input || '');
+    cryptState.steps = [{ type: 'rsa', dir: 'decrypt', padding: 'pkcs1', key: '', oaepHash: 'sha256' }];
+    $('cryptInput').value = cipher;
+    $('cryptInEnc').value = 'base64';
+    $('cryptOutEnc').value = 'utf8';
+    $('cryptExpected').value = plain;
+    renderCrypt();
+    toast('已带入 JSEncrypt 密文与公钥信息；RSA 解密需要粘贴私钥（客户端通常没有）', 'ok');
+    return;
+  }
+
   cryptState.steps = [step];
   $('cryptInput').value = cipherB64 || '';
   $('cryptInEnc').value = 'base64';
   $('cryptOutEnc').value = 'utf8';
   $('cryptExpected').value = plainText || '';
   renderCrypt();
+  if (!step.key) {
+    toast('已带入密文与明文，但探针没拿到 key；请在步骤里手动填写 key/iv（或使用 importKey 事件回溯）', 'err');
+    return;
+  }
   if (step.dir === 'decrypt') {
     runCrypt().then(() => {
       const got = $('cryptOutput').textContent.split('\n')[0];
@@ -3397,11 +3421,62 @@ function unusableReason(p) {
   if (!p) return '无效事件';
   if (['fetch', 'xhr', 'base64'].includes(p.type)) return '这是网络/编码事件，没有密钥，不能自动还原；请在「请求」标签查看报文';
   if (p.type === 'crypto.subtle') {
-    if (!d.keyB64) return '密钥不可导出（extractable=false）或未作为参数传入，无法还原';
+    if (!d.keyB64 && !d.keyId) return '没有 key 信息，也没有密文';
     return '缺少密文或明文，无法还原';
   }
   if (p.type === 'cryptojs') return '该调用没有传入 key（可能来自闭包），或没有密文';
   if (p.type === 'sm2') return '该 SM2 调用没有公钥/私钥参数';
   if (p.type === 'sm4') return '该 SM4 调用没有 key 参数';
   return '缺少 key 或密文';
+}
+
+
+async function autoTryCrypt() {
+  const ciphertext = $('cryptInput').value.trim();
+  if (!ciphertext) { toast('先把密文粘到输入框（或从抓包导入）', 'err'); return; }
+  const keys = [];
+  const ivs = [];
+  capState.probes.forEach(p => {
+    const d = p.data || {};
+    if (d.keyB64) keys.push(d.keyB64);
+    if (d.keyHex && /^[0-9a-fA-F]+$/.test(d.keyHex)) keys.push(btoa(d.keyHex.match(/../g).map(h => String.fromCharCode(parseInt(h, 16))).join('')));
+    if (d.keyStr) keys.push(btoa(unescape(encodeURIComponent(d.keyStr))));
+    if (d.ivB64) ivs.push(d.ivB64);
+  });
+  cryptState.steps.forEach(s => {
+    if (s.key && !s.keySource) {
+      try {
+        if (s.keyEnc === 'base64') keys.push(s.key);
+        else if (s.keyEnc === 'hex') keys.push(btoa(s.key.match(/../g).map(h => String.fromCharCode(parseInt(h, 16))).join('')));
+        else keys.push(btoa(unescape(encodeURIComponent(s.key))));
+      } catch (e) {}
+    }
+    if (s.iv) {
+      try {
+        if (s.ivEnc === 'base64') ivs.push(s.iv);
+        else if (s.ivEnc === 'hex') ivs.push(btoa(s.iv.match(/../g).map(h => String.fromCharCode(parseInt(h, 16))).join('')));
+        else ivs.push(btoa(unescape(encodeURIComponent(s.iv))));
+      } catch (e) {}
+    }
+  });
+  $('cryptOutput').textContent = '自动尝试中…（key 候选 ' + keys.length + '，iv 候选 ' + ivs.length + '）';
+  const r = await window.api.cryptAutoTry({ ciphertext, keys: Array.from(new Set(keys)), ivs: Array.from(new Set(ivs)) });
+  if (!r || !r.ok) { $('cryptOutput').textContent = '失败：' + ((r && r.error) || ''); return; }
+  if (!r.count) {
+    $('cryptOutput').textContent = '没有命中。\n\n说明：探针里没有可用的 key/iv，或密文不是 AES/SM4 的 CBC/ECB/CTR 格式。\n'
+      + 'key 候选 ' + r.keys + ' 个，iv 候选 ' + r.ivs + ' 个。\n\n'
+      + '请确认：页面是否把 key 放在服务端、WASM 或闭包里（这类无法本地解密）。';
+    return;
+  }
+  const lines = r.results.map((x, i) => (i + 1) + '. ' + x.alg + ' / ' + x.padding + ' / ' + x.key + ' / ' + x.iv + (x.json ? ' [JSON]' : '') + '\n   ' + x.plaintext);
+  $('cryptOutput').textContent = '命中 ' + r.count + ' 个候选（按可信度排序）：\n\n' + lines.join('\n\n');
+  const best = r.results[0];
+  const type = best.type || (/^SM4/.test(best.alg) ? 'sm4' : 'aes');
+  cryptState.steps = [{
+    type, dir: 'decrypt', mode: best.mode, key: best.keyB64, keyEnc: 'base64',
+    iv: best.mode === 'ecb' ? '' : best.ivB64, ivEnc: 'base64',
+    padding: best.padding === 'none' ? 'none' : 'auto'
+  }];
+  renderCrypt();
+  toast('已用最佳候选生成步骤，可点「运行」复核', 'ok');
 }

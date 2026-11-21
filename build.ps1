@@ -120,7 +120,8 @@ if (Test-Path $target) {
         $target = $target + "-" + (Get-Date -Format 'HHmmss')
     }
 }
-$stage = Join-Path $distDir '_pack'
+# 用唯一临时目录，避开被 DLP/杀软锁住的旧 _pack
+$stage = Join-Path $distDir ('_pack-' + (Get-Date -Format 'HHmmss'))
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue }
 $env:CSC_IDENTITY_AUTO_DISCOVERY = 'false'
 & npx electron-builder --win dir --x64 --config.directories.output="$stage" | Out-Null
@@ -129,7 +130,18 @@ Pop-Location
 if ($packExit -ne 0) { throw "便携版打包失败（exit $packExit）" }
 $unpacked = Join-Path $stage 'win-unpacked'
 if (-not (Test-Path (Join-Path $unpacked '安全卫士.exe'))) { throw "便携版打包失败：未生成 win-unpacked\安全卫士.exe" }
-Move-Item -Path $unpacked -Destination $target -Force
+$moved = $false
+for ($mi = 1; $mi -le 3; $mi++) {
+    try { Move-Item -Path $unpacked -Destination $target -Force -ErrorAction Stop; $moved = $true; break }
+    catch {
+        Write-Host "  移动产物失败（第 $mi 次），重试: $($_.Exception.Message)" -ForegroundColor Yellow
+        Start-Sleep -Seconds 2
+    }
+}
+if (-not $moved) {
+    # 移动失败时退化为复制（复制不要求删除源文件）
+    Copy-Item -Path (Join-Path $unpacked '*') -Destination $target -Recurse -Force -ErrorAction SilentlyContinue
+}
 Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
 if (-not (Test-Path (Join-Path $target '安全卫士.exe'))) { throw "打包失败：未生成 $target\安全卫士.exe" }
 Write-Host "  输出目录: $target"
@@ -298,7 +310,7 @@ if (-not $SkipInstaller) {
         try { Remove-Item $unpacked -Recurse -Force -ErrorAction Stop }
         catch {
             Write-Host '  win-unpacked 被占用，改用临时输出目录（常见于 DLP/杀软锁 app.asar）' -ForegroundColor Yellow
-            $insAltOut = Join-Path $root 'dist-installer-new'
+            $insAltOut = Join-Path $root ('dist-installer-alt-' + (Get-Date -Format 'HHmmss'))
             if (Test-Path $insAltOut) { Remove-Item $insAltOut -Recurse -Force -ErrorAction SilentlyContinue }
         }
     }

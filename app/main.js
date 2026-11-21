@@ -993,6 +993,107 @@ ipcMain.handle('rsaCompareSignature', async (event, req) => {
 
 ipcMain.handle('rsaExplain', async () => ({ ok: true, text: rsaCheck.explainEncryptionRandomness(), reencrypt: rsaCheck.canReencryptMatch('pkcs1') }));
 
+ipcMain.handle('cryptAutoTry', async (event, req) => {
+  const r = req || {};
+  const raw = String(r.ciphertext || '').trim();
+  if (!raw) return { ok: false, error: '请输入密文' };
+
+  function decodeCt(s) {
+    const out = [];
+    const clean = s.replace(/\s+/g, '');
+    try {
+      const b = Buffer.from(clean, 'base64');
+      if (b.length >= 8) out.push({ enc: 'base64', buf: b });
+    } catch (e) {}
+    if (/^[0-9a-fA-F]+$/.test(clean) && clean.length % 2 === 0) {
+      out.push({ enc: 'hex', buf: Buffer.from(clean, 'hex') });
+    }
+    if (s.startsWith('Salted__')) {
+      try { out.push({ enc: 'openssl', buf: Buffer.from(s, 'binary') }); } catch (e) {}
+    }
+    return out;
+  }
+
+  function printable(b) {
+    if (!b || !b.length) return 0;
+    let ok = 0;
+    for (let i = 0; i < b.length; i++) {
+      const c = b[i];
+      if (c === 9 || c === 10 || c === 13 || (c >= 32 && c < 127) || c >= 0xC0) ok++;
+    }
+    return ok / b.length;
+  }
+
+  function tryOne(data, key, iv, type, mode, padding) {
+    try {
+      const name = type === 'sm4' ? ('sm4-' + mode)
+        : ('aes-' + (key.length * 8) + '-' + mode);
+      if (!crypto.getCiphers().includes(name)) return null;
+      const d = crypto.createDecipheriv(name, key, mode === 'ecb' ? null : iv);
+      if (padding === 'none') d.setAutoPadding(false);
+      const out = Buffer.concat([d.update(data), d.final()]);
+      const score = printable(out);
+      if (score < 0.75) return null;
+      let text = out.toString('utf8');
+      if (!text || text.includes('\uFFFD')) return null;
+      let json = false;
+      try { JSON.parse(text); json = true; } catch (e) {}
+      return { text: text.slice(0, 400), size: out.length, score: Math.round(score * 100) + (json ? 50 : 0), json };
+    } catch (e) { return null; }
+  }
+
+  const keys = [];
+  (r.keys || []).forEach((k, i) => {
+    const b64 = String(k || '');
+    if (!b64) return;
+    try {
+      const buf = Buffer.from(b64, 'base64');
+      if ([8, 16, 24, 32].includes(buf.length)) keys.push({ label: '探针 key #' + (i + 1), buf });
+    } catch (e) {}
+  });
+  const ivs = [];
+  (r.ivs || []).forEach((v, i) => {
+    const b64 = String(v || '');
+    if (!b64) return;
+    try {
+      const buf = Buffer.from(b64, 'base64');
+      if (buf.length === 8 || buf.length === 12 || buf.length === 16) ivs.push({ label: '探针 iv #' + (i + 1), buf });
+    } catch (e) {}
+  });
+
+  const results = [];
+  const cts = decodeCt(raw);
+  for (const ct of cts) {
+    for (const k of keys) {
+      const types = [];
+      if (k.buf.length === 16) types.push('aes', 'sm4');
+      if (k.buf.length === 24 || k.buf.length === 32) types.push('aes');
+      for (const type of types) {
+        const modes = type === 'sm4' ? ['cbc', 'ecb'] : ['cbc', 'ecb', 'ctr'];
+        for (const mode of modes) {
+          const ivCands = [{ label: '零 IV', buf: Buffer.alloc(16) }].concat(ivs.filter(v => v.buf.length === 16));
+          // 常见“IV 拼在密文前面”的格式
+          if (ct.buf.length > 16) {
+            ivCands.push({ label: '密文前 16 字节作 IV', buf: ct.buf.subarray(0, 16), split: true });
+          }
+          for (const ivc of ivCands) {
+            const data = ivc.split ? ct.buf.subarray(16) : ct.buf;
+            for (const padding of ['auto', 'none']) {
+              const r2 = tryOne(data, k.buf, ivc.buf, type, mode, padding);
+              if (r2) results.push({ alg: type.toUpperCase() + '-' + k.buf.length * 8 + '-' + mode.toUpperCase(), type, mode, padding, key: k.label, keyB64: k.buf.toString('base64'), iv: ivc.label, ivB64: ivc.buf.toString('base64'), enc: ct.enc, plaintext: r2.text, size: r2.size, score: r2.score, json: r2.json });
+            }
+          }
+        }
+      }
+    }
+  }
+  results.sort((a, b) => b.score - a.score);
+  const seen = new Set();
+  const top = results.filter(x => { const k = x.alg + x.key + x.iv + x.plaintext; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 10);
+  logLine('INFO', 'cryptAutoTry -> ' + top.length + ' 个候选（keys=' + keys.length + ' ivs=' + ivs.length + '）');
+  return { ok: true, count: top.length, results: top, keys: keys.length, ivs: ivs.length };
+});
+
 ipcMain.handle('cryptojsStep', async (event, req) => {
   try {
     const r = cryptojs.buildKdfStep({

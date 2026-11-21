@@ -105,6 +105,7 @@ contextBridge.exposeInMainWorld('api', {
   cryptRun: (req) => ipcRenderer.invoke('cryptRun', req),
   cryptVerify: (req) => ipcRenderer.invoke('cryptVerify', req),
   cryptCiphers: () => ipcRenderer.invoke('cryptCiphers'),
+  cryptAutoTry: (req) => ipcRenderer.invoke('cryptAutoTry', req),
   cryptojsStep: (req) => ipcRenderer.invoke('cryptojsStep', req),
   schemeExportFile: (req) => ipcRenderer.invoke('schemeExportFile', req),
   schemeImportFile: () => ipcRenderer.invoke('schemeImportFile'),

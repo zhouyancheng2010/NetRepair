@@ -228,6 +228,17 @@
   };
 
   // WebCrypto
+  const keyIds = new WeakMap();
+  let keySeq = 0;
+  function idFor(key) {
+    try {
+      if (!key || typeof key !== 'object') return '';
+      let id = keyIds.get(key);
+      if (!id) { id = 'k' + (++keySeq); keyIds.set(key, id); }
+      return id;
+    } catch (e) { return ''; }
+  }
+
   if (window.crypto && window.crypto.subtle) {
     const s = window.crypto.subtle;
     ['encrypt', 'decrypt', 'digest', 'sign', 'deriveKey'].forEach(function (name) {
@@ -241,7 +252,9 @@
           ivB64: algo && algo.iv ? b64(algo.iv) : '',
           tagLength: algo && algo.tagLength ? algo.tagLength : '',
           dataB64: b64(data),
-          dataStr: typeof data === 'string' ? data : ''
+          dataStr: typeof data === 'string' ? data : '',
+          keyId: idFor(key),
+          keyExtractable: !!(key && key.extractable !== false)
         };
         const keyAlgo = key && key.algorithm;
         if (keyAlgo) info.keyAlgo = String(keyAlgo.name || '');
@@ -278,6 +291,52 @@
         return p;
       };
     });
+
+    const origImportKey = s.importKey;
+    if (typeof origImportKey === 'function') {
+      s.importKey = function (format, keyData, algorithm, extractable, usages) {
+        const p = origImportKey.apply(s, arguments);
+        if (p && typeof p.then === 'function') {
+          return p.then(function (key) {
+            const id = idFor(key);
+            send('crypto.importKey', {
+              keyId: id, format: String(format), algorithm: str(algorithm),
+              extractable: !!extractable, usages: Array.isArray(usages) ? usages : [],
+              keyB64: b64(keyData),
+              keyJwk: format === 'jwk' && keyData ? keyData : undefined,
+              keyAlgo: key && key.algorithm ? String(key.algorithm.name || '') : '',
+              stack: stack()
+            });
+            return key;
+          }, function (e) { throw e; });
+        }
+        return p;
+      };
+    }
+
+    const origDeriveKey = s.deriveKey;
+    if (typeof origDeriveKey === 'function') {
+      s.deriveKey = function (algorithm, baseKey, derivedKeyType, extractable, usages) {
+        const p = origDeriveKey.apply(s, arguments);
+        if (p && typeof p.then === 'function') {
+          return p.then(function (key) {
+            const id = idFor(key);
+            send('crypto.deriveKey', {
+              keyId: id,
+              baseKeyId: idFor(baseKey),
+              baseKeyB64: (baseKey && baseKey.extractable !== false) ? '' : '',
+              algorithm: str(algorithm),
+              derivedAlgo: str(derivedKeyType),
+              extractable: !!extractable,
+              usages: Array.isArray(usages) ? usages : [],
+              stack: stack()
+            });
+            return key;
+          }, function (e) { throw e; });
+        }
+        return p;
+      };
+    }
   }
 
   // CryptoJS / JSEncrypt / sm-crypto
@@ -367,6 +426,30 @@
   if (window.smCrypto && window.smCrypto.sm4 && window.smCrypto.sm4 !== window.sm4) {
     hookSm4(window.smCrypto.sm4, 'smCrypto.sm4');
   }
+  // JSEncrypt：加密/解密在原型上，单独钩
+  if (window.JSEncrypt && window.JSEncrypt.prototype) {
+    ['encrypt', 'decrypt'].forEach(function (fn) {
+      const orig = window.JSEncrypt.prototype[fn];
+      if (typeof orig !== 'function') return;
+      window.JSEncrypt.prototype[fn] = function () {
+        const args = Array.prototype.slice.call(arguments);
+        let pub = '';
+        try { if (this && typeof this.getPublicKeyB64 === 'function') pub = this.getPublicKeyB64() || ''; } catch (e) {}
+        const out = orig.apply(this, args);
+        send('jsencrypt', {
+          op: fn,
+          input: str(args[0]),
+          inputB64: typeof args[0] === 'string' ? b64(args[0]) : '',
+          publicKeyB64: pub,
+          output: String(out || ''),
+          outputB64: typeof out === 'string' ? b64(out) : '',
+          stack: stack()
+        });
+        return out;
+      };
+    });
+  }
+
   hookLib('CryptoJS');
   hookLib('JSEncrypt');
   if (window.smCrypto) hookLib('smCrypto');
