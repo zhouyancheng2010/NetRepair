@@ -293,9 +293,14 @@ if (-not $SkipInstaller) {
             catch { Write-Host "  旧安装包被占用，跳过: $($_.Name)" -ForegroundColor DarkYellow }
         }
     $unpacked = Join-Path $instDir 'win-unpacked'
+    $insAltOut = $null
     if (Test-Path $unpacked) {
         try { Remove-Item $unpacked -Recurse -Force -ErrorAction Stop }
-        catch { Write-Host '  win-unpacked 被占用，跳过清理' -ForegroundColor DarkYellow }
+        catch {
+            Write-Host '  win-unpacked 被占用，改用临时输出目录（常见于 DLP/杀软锁 app.asar）' -ForegroundColor Yellow
+            $insAltOut = Join-Path $root 'dist-installer-new'
+            if (Test-Path $insAltOut) { Remove-Item $insAltOut -Recurse -Force -ErrorAction SilentlyContinue }
+        }
     }
 
     $env:ELECTRON_MIRROR = 'https://npmmirror.com/mirrors/electron/'
@@ -305,10 +310,21 @@ if (-not $SkipInstaller) {
     Remove-Item Env:\NETREPAIR_VIEW -ErrorAction SilentlyContinue
 
     Push-Location $appDir
-    & npx electron-builder --win nsis --x64 | Out-Null
+    if ($insAltOut) {
+        & npx electron-builder --win nsis --x64 --config.directories.output="$insAltOut" | Out-Null
+    } else {
+        & npx electron-builder --win nsis --x64 | Out-Null
+    }
     $insExit = $LASTEXITCODE
     Pop-Location
     if ($insExit -ne 0) { throw "安装版打包失败（exit $insExit）" }
+
+    if ($insAltOut) {
+        # 从临时目录把产物搬回标准目录（app.asar 被占用时 win-unpacked 无法清理）
+        Get-ChildItem $insAltOut -File -Filter '安全卫士-*-安装包.exe*' -ErrorAction SilentlyContinue | ForEach-Object {
+            Copy-Item $_.FullName (Join-Path $instDir $_.Name) -Force
+        }
+    }
 
     $installer = Join-Path $instDir ("安全卫士-" + $Version + "-安装包.exe")
     if (-not (Test-Path $installer)) { throw "安装版未生成：$installer" }

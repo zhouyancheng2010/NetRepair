@@ -703,6 +703,11 @@ function bindEvents() {
   document.querySelectorAll('#view-cap .share-tab').forEach(b => b.addEventListener('click', () => switchCapTab(b.dataset.ctab)));
   $('probeFilterQ').addEventListener('input', () => { capState.probeFilter.q = $('probeFilterQ').value.trim().toLowerCase(); if (capState.tab === 'probe') renderCapProbes(); });
   $('probeFilterType').addEventListener('change', () => { capState.probeFilter.type = $('probeFilterType').value; if (capState.tab === 'probe') renderCapProbes(); });
+  $('btnProbeApplyLatest').addEventListener('click', () => {
+    const p = capState.probes.slice().reverse().find(isUsableProbe);
+    if (!p) { toast('还没有可自动还原的事件：需要含 key 与密文的 WebCrypto/CryptoJS/SM2/SM4 调用', 'err'); return; }
+    applyProbeToCrypt(p).catch((e) => toast('带入失败：' + e.message, 'err'));
+  });
   window.api.onCapEvent(onCapEvent);
   // 加解密
   $('btnCryptRun').addEventListener('click', runCrypt);
@@ -2841,8 +2846,19 @@ function renderCapProbes() {
     out.textContent = String(p.data.outputStr || p.data.output || p.data.resultB64 || p.data.result || '').slice(0, 160);
     out.title = out.textContent; row.appendChild(out);
     const act = document.createElement('div'); act.className = 'cell act';
-    if (isUsableProbe(p)) act.appendChild(tinyBtn('带入工作台', () => { applyProbeToCrypt(p).catch((e) => toast('带入失败：' + e.message, 'err')); }));
+    const usable = isUsableProbe(p);
+    const apBtn = document.createElement('button');
+    apBtn.className = 'btn tiny' + (usable ? '' : ' ghost');
+    apBtn.textContent = usable ? '带入工作台' : '不可带入';
+    apBtn.title = usable ? '解析该事件并在「加解密」页生成反向步骤、预填明文' : unusableReason(p);
+    apBtn.disabled = !usable;
+    if (usable) {
+      apBtn.addEventListener('click', (ev) => { ev.stopPropagation(); applyProbeToCrypt(p).catch((e) => toast('带入失败：' + e.message, 'err')); });
+    }
+    act.appendChild(apBtn);
     row.appendChild(act);
+    if (usable) row.addEventListener('click', (ev) => { if (ev.target.tagName !== 'BUTTON') applyProbeToCrypt(p).catch((e) => toast('带入失败：' + e.message, 'err')); });
+    row.title = usable ? '点击整行也可以带入工作台' : unusableReason(p);
     frag.appendChild(row);
   });
   box.appendChild(frag);
@@ -3373,4 +3389,19 @@ function redactScheme(s) {
     return copy;
   });
   return clone;
+}
+
+
+function unusableReason(p) {
+  const d = (p && p.data) || {};
+  if (!p) return '无效事件';
+  if (['fetch', 'xhr', 'base64'].includes(p.type)) return '这是网络/编码事件，没有密钥，不能自动还原；请在「请求」标签查看报文';
+  if (p.type === 'crypto.subtle') {
+    if (!d.keyB64) return '密钥不可导出（extractable=false）或未作为参数传入，无法还原';
+    return '缺少密文或明文，无法还原';
+  }
+  if (p.type === 'cryptojs') return '该调用没有传入 key（可能来自闭包），或没有密文';
+  if (p.type === 'sm2') return '该 SM2 调用没有公钥/私钥参数';
+  if (p.type === 'sm4') return '该 SM4 调用没有 key 参数';
+  return '缺少 key 或密文';
 }
