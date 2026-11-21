@@ -3055,6 +3055,7 @@ function isUsableProbe(p) {
   if (!d) return false;
   if (p.type === 'crypto.subtle') return !!(d.keyB64 && (d.cipherB64 || d.resultB64) && (d.dataB64 || d.resultB64));
   if (p.type === 'cryptojs') return !!(d.outputB64 || d.outputStr) && !!(d.keyB64 || d.keyHex || d.keyStr);
+  if (p.type === 'sm2') return !!(d.publicKey || d.privateKey);
   return false;
 }
 
@@ -3097,7 +3098,7 @@ async function applyProbeToCrypt(p) {
       authTag: mode === 'gcm' ? (d.authTagB64 || '') : '',
       authTagEnc: 'base64'
     };
-  } else {
+  } else if (p.type === 'cryptojs') {
     const isEncrypt = d.op === 'encrypt';
     const type = d.alg === 'TripleDES' ? '3des' : (d.alg === 'DES' ? 'des' : 'aes');
     const mode = probeMode('', d.mode);
@@ -3130,6 +3131,32 @@ async function applyProbeToCrypt(p) {
       iv: d.ivB64 || '', ivEnc: 'base64',
       padding: 'auto'
     };
+  }
+
+  if (p.type === 'sm2') {
+    const raw = String(d.publicKey || '');
+    if (!raw) { toast('这条 SM2 事件没有可用公钥', 'err'); return; }
+    const pub = raw.slice(0, 2).toLowerCase() === '04' ? raw : '04' + raw;
+    const isVerify = /Verify/i.test(d.op);
+    const isSign = /Signature/i.test(d.op);
+    if (isVerify || isSign) {
+      const sig = String(d.signature || d.output || '');
+      if (!sig) { toast('这条 SM2 事件没有签名', 'err'); return; }
+      cryptState.steps = [{ type: 'sm2', dir: 'verify', userId: '1234567812345678', publicKey: pub, signature: sig, sigEnc: 'hex' }];
+      $('cryptInput').value = d.input || '';
+      $('cryptInEnc').value = 'utf8';
+      $('cryptOutEnc').value = 'utf8';
+      $('cryptExpected').value = isVerify ? (String(d.output).toLowerCase() === 'true' ? 'verified' : 'invalid') : 'verified';
+      renderCrypt();
+      await runCrypt();
+      const got = $('cryptOutput').textContent.split('\n')[0];
+      toast(got === 'verified' ? '已带入公钥与签名，验签通过' : '已带入，但验签未通过（核对 userId/数据）', got === 'verified' ? 'ok' : 'err');
+      return;
+    }
+    cryptState.steps = [{ type: 'sm2', dir: 'verify', userId: '1234567812345678', publicKey: pub, signature: '', sigEnc: 'hex' }];
+    renderCrypt();
+    toast('已带入公钥；SM2 加密需要私钥才能解密，工作台无法用公钥还原密文', 'ok');
+    return;
   }
 
   cryptState.steps = [step];

@@ -185,12 +185,35 @@
   if (window.smCrypto) hookLib('smCrypto');
 
   if (window.sm2) {
-    ['doEncrypt', 'doDecrypt'].forEach(function (fn) {
+    const isHexKey = function (v) { return typeof v === 'string' && /^(04)?[0-9a-fA-F]{128}$/.test(v); };
+    const pubOf = function (args) {
+      for (let i = 0; i < args.length; i++) {
+        if (isHexKey(args[i])) return String(args[i]);
+        if (args[i] && typeof args[i] === 'object') {
+          if (isHexKey(args[i].publicKey)) return String(args[i].publicKey);
+          if (isHexKey(args[i].pubKey)) return String(args[i].pubKey);
+        }
+      }
+      return '';
+    };
+    ['doEncrypt', 'doDecrypt', 'doSignature', 'doVerifySignature'].forEach(function (fn) {
       if (typeof window.sm2[fn] !== 'function') return;
       const orig = window.sm2[fn];
       window.sm2[fn] = function () {
-        const out = orig.apply(this, arguments);
-        send('sm2', { op: fn, input: str(arguments[0]), output: str(out), outputB64: b64(out), stack: stack() });
+        const args = Array.prototype.slice.call(arguments);
+        const out = orig.apply(this, args);
+        const info = {
+          op: fn,
+          input: str(args[0]),
+          publicKey: pubOf(args),
+          privateKey: typeof args[1] === 'string' && /^[0-9a-fA-F]{64}$/.test(args[1]) ? args[1] : '',
+          output: typeof out === 'string' ? out : str(out),
+          outputB64: b64(out),
+          signature: fn === 'doVerifySignature' ? str(args[1]) : (fn === 'doSignature' ? str(out) : ''),
+          mode: typeof args[2] === 'number' ? args[2] : (args[2] && args[2].mode) || '',
+          stack: stack()
+        };
+        send('sm2', info);
         return out;
       };
     });
