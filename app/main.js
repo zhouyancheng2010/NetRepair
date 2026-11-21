@@ -851,8 +851,9 @@ function applyStep(buf, step) {
     const iv = mode === 'ecb' ? null : decodeKey(s.iv, s.ivEnc);
     const opts = {};
     if (mode !== 'ecb' && iv) opts.iv = iv;
-    if (mode === 'gcm' && dir === 'decrypt') opts.authTag = decodeKey(s.authTag, s.authTagEnc || 'hex');
+    // authTag 不能通过 options 传入，必须创建后调用 setAuthTag
     const c = dir === 'encrypt' ? crypto.createCipheriv(name, key, iv, opts) : crypto.createDecipheriv(name, key, iv, opts);
+    if (mode === 'gcm' && dir === 'decrypt' && s.authTag) c.setAuthTag(decodeKey(s.authTag, s.authTagEnc || 'hex'));
     if (mode === 'gcm' && s.aad) c.setAAD(Buffer.from(String(s.aad), 'utf8'));
     if (s.padding === 'none') c.setAutoPadding(false);
     let out = Buffer.concat([c.update(buf), c.final()]);

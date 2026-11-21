@@ -2820,8 +2820,11 @@ function renderCapProbes() {
     inp.textContent = String(p.data.input || p.data.body || p.data.url || p.data.data || '').slice(0, 200);
     inp.title = inp.textContent; row.appendChild(inp);
     const out = document.createElement('div'); out.className = 'cell muted';
-    out.textContent = String(p.data.output || p.data.result || '').slice(0, 200);
+    out.textContent = String(p.data.outputStr || p.data.output || p.data.resultB64 || p.data.result || '').slice(0, 160);
     out.title = out.textContent; row.appendChild(out);
+    const act = document.createElement('div'); act.className = 'cell act';
+    if (isUsableProbe(p)) act.appendChild(tinyBtn('带入工作台', () => applyProbeToCrypt(p)));
+    row.appendChild(act);
     frag.appendChild(row);
   });
   box.appendChild(frag);
@@ -3004,18 +3007,101 @@ function cryptFromCapture() {
   toast('已导入该请求的' + (e.postData ? '请求体' : '响应体'), 'ok');
 }
 
-function cryptFromProbe() {
-  const p = capState.probes.slice().reverse().find(x => x.data && (x.data.key || x.data.output || x.data.result || x.data.input));
-  if (!p) { toast('还没有可用的探针事件', 'err'); return; }
-  const d = p.data;
-  if (d.input) { $('cryptInput').value = d.input; $('cryptInEnc').value = 'utf8'; }
-  const cipher = cryptState.steps.find(s => ['aes', 'des', '3des', 'sm4'].includes(s.type));
-  if (cipher && d.key) { cipher.key = String(d.key); cipher.keyEnc = 'utf8'; }
-  if (d.output || d.result) { $('cryptExpected').value = String(d.output || d.result); }
-  renderCrypt();
-  toast('已从探针带入参数，请人工核对 key/iv', 'ok');
+function b64ToText(b) {
+  try {
+    const bin = atob(String(b || ''));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder('utf-8').decode(bytes);
+  } catch (e) { return ''; }
 }
 
+function isUsableProbe(p) {
+  const d = p && p.data;
+  if (!d) return false;
+  if (p.type === 'crypto.subtle') return !!(d.keyB64 && (d.cipherB64 || d.resultB64) && (d.dataB64 || d.resultB64));
+  if (p.type === 'cryptojs') return !!(d.outputB64 || d.outputStr) && !!(d.keyB64 || d.keyHex || d.keyStr);
+  return false;
+}
+
+function probeCipherType(algName) {
+  if (!algName) return 'aes';
+  if (algName.indexOf('AES') === 0) return 'aes';
+  if (algName.indexOf('DES') === 0 && algName.indexOf('3DES') < 0) return 'des';
+  return 'aes';
+}
+
+function probeMode(algName, modeName) {
+  const src = (modeName || algName || '').toUpperCase();
+  if (src.indexOf('GCM') >= 0) return 'gcm';
+  if (src.indexOf('CTR') >= 0) return 'ctr';
+  if (src.indexOf('CFB') >= 0) return 'cfb';
+  if (src.indexOf('OFB') >= 0) return 'ofb';
+  if (src.indexOf('ECB') >= 0) return 'ecb';
+  return 'cbc';
+}
+
+// 把一条探针事件还原成“反向步骤”：探针里加密 → 工作台解密；探针里解密 → 工作台加密
+function applyProbeToCrypt(p) {
+  if (!isUsableProbe(p)) { toast('这条探针事件缺少 key 或密文，无法还原', 'err'); return; }
+  const d = p.data;
+  let step = null;
+  let cipherB64 = '';
+  let plainText = '';
+
+  if (p.type === 'crypto.subtle') {
+    const isEncrypt = d.op === 'encrypt';
+    const type = probeCipherType(d.algoName);
+    const mode = probeMode(d.algoName, '');
+    cipherB64 = isEncrypt ? (d.cipherB64 || d.resultB64) : d.dataB64;
+    plainText = isEncrypt ? (d.dataStr || b64ToText(d.dataB64)) : (d.resultStr || b64ToText(d.resultB64));
+    step = {
+      type, mode, dir: isEncrypt ? 'decrypt' : 'encrypt',
+      key: d.keyB64, keyEnc: 'base64',
+      iv: d.ivB64 || '', ivEnc: 'base64',
+      padding: mode === 'gcm' ? 'none' : 'auto',
+      authTag: mode === 'gcm' ? (d.authTagB64 || '') : '',
+      authTagEnc: 'base64'
+    };
+  } else {
+    const isEncrypt = d.op === 'encrypt';
+    const type = d.alg === 'TripleDES' ? '3des' : (d.alg === 'DES' ? 'des' : 'aes');
+    const mode = probeMode('', d.mode);
+    const keyB64 = d.keyB64 || '';
+    const keyHex = d.keyHex || '';
+    cipherB64 = isEncrypt ? (d.outputB64 || '') : (d.inputB64 || (d.input ? btoa(d.input) : ''));
+    plainText = isEncrypt ? d.input : (d.outputStr || '');
+    if (!keyB64 && !keyHex) { toast('CryptoJS 事件没有 key，无法还原', 'err'); return; }
+    step = {
+      type, mode, dir: isEncrypt ? 'decrypt' : 'encrypt',
+      key: keyB64 || keyHex, keyEnc: keyB64 ? 'base64' : 'hex',
+      iv: d.ivB64 || '', ivEnc: 'base64',
+      padding: mode === 'ecb' ? 'auto' : 'auto'
+    };
+  }
+
+  cryptState.steps = [step];
+  $('cryptInput').value = cipherB64 || '';
+  $('cryptInEnc').value = 'base64';
+  $('cryptOutEnc').value = 'utf8';
+  $('cryptExpected').value = plainText || '';
+  renderCrypt();
+  if (step.dir === 'decrypt') {
+    runCrypt().then(() => {
+      const got = $('cryptOutput').textContent.split('\n')[0];
+      if (plainText && got !== plainText) toast('已带入，但解密结果与探针明文不一致，请核对 key/iv/填充', 'err');
+      else toast('已带入并解密成功', 'ok');
+    });
+  } else {
+    toast('已带入加密步骤（探针里是解密调用）', 'ok');
+  }
+}
+
+function cryptFromProbe() {
+  const p = capState.probes.slice().reverse().find(isUsableProbe);
+  if (!p) { toast('还没有可用的探针事件（需要含 key 与密文）', 'err'); return; }
+  applyProbeToCrypt(p);
+}
 
 async function readCryptFile(ev) {
   const f = ev.target.files && ev.target.files[0];
