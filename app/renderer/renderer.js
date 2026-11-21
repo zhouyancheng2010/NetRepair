@@ -2873,7 +2873,7 @@ const cryptState = { steps: [] };
 
 function addCryptStep(type) {
   if (type === 'aes' || type === 'des' || type === '3des' || type === 'sm4') {
-    cryptState.steps.push({ type, dir: 'decrypt', mode: 'cbc', key: '', keyEnc: 'utf8', iv: '', ivEnc: 'utf8', padding: 'auto' });
+    cryptState.steps.push({ type, dir: 'decrypt', mode: 'cbc', keySource: 'literal', key: '', keyEnc: 'utf8', iv: '', ivEnc: 'utf8', padding: 'auto', password: '', salt: '', saltEnc: 'utf8', kdfAlgo: 'evp-md5', iterations: 100000 });
   } else if (type === 'rsa') {
     cryptState.steps.push({ type, dir: 'decrypt', padding: 'pkcs1', key: '' });
   } else if (type === 'hash') {
@@ -2915,29 +2915,51 @@ function cryptStepEl(step, i) {
   box.appendChild(tag);
 
   if (['aes', 'des', '3des', 'sm4'].includes(step.type)) {
+    const modes = step.type === 'sm4'
+      ? [['cbc', 'CBC'], ['ecb', 'ECB']]
+      : [['cbc', 'CBC'], ['ecb', 'ECB'], ['ctr', 'CTR'], ['cfb', 'CFB'], ['ofb', 'OFB'], ['gcm', 'GCM']];
     box.appendChild(sel([['decrypt', '解密'], ['encrypt', '加密']], step.dir, v => { step.dir = v; }));
-    box.appendChild(sel([['cbc', 'CBC'], ['ecb', 'ECB'], ['ctr', 'CTR'], ['cfb', 'CFB'], ['ofb', 'OFB'], ['gcm', 'GCM']], step.mode, v => { step.mode = v; renderCrypt(); }));
-    box.appendChild(mk('input', 'k', step.key, 'key', v => { step.key = v; }));
-    box.appendChild(sel([['utf8', 'utf8'], ['hex', 'hex'], ['base64', 'base64']], step.keyEnc, v => { step.keyEnc = v; }));
-    if (step.mode !== 'ecb') {
-      box.appendChild(mk('input', 'iv', step.iv, 'iv', v => { step.iv = v; }));
-      box.appendChild(sel([['utf8', 'utf8'], ['hex', 'hex'], ['base64', 'base64']], step.ivEnc, v => { step.ivEnc = v; }));
+    box.appendChild(sel(modes, step.mode, v => { step.mode = v; renderCrypt(); }));
+    box.appendChild(sel([['literal', '直接填 key'], ['kdf', '口令派生']], step.keySource || 'literal', v => { step.keySource = v; renderCrypt(); }));
+
+    if ((step.keySource || 'literal') === 'kdf') {
+      box.appendChild(sel([['evp-md5', 'EVP-MD5'], ['evp-sha256', 'EVP-SHA256'], ['pbkdf2-sha256', 'PBKDF2-SHA256'], ['pbkdf2-sha1', 'PBKDF2-SHA1']], step.kdfAlgo || 'evp-md5', v => { step.kdfAlgo = v; renderCrypt(); }));
+      box.appendChild(mk('input', 'k', step.password, '口令/密码', v => { step.password = v; }));
+      box.appendChild(mk('input', 'iv', step.salt, 'salt', v => { step.salt = v; }));
+      box.appendChild(sel([['utf8', 'salt=utf8'], ['hex', 'salt=hex'], ['base64', 'salt=base64']], step.saltEnc || 'utf8', v => { step.saltEnc = v; }));
+      if ((step.kdfAlgo || '').indexOf('pbkdf2') === 0) {
+        box.appendChild(mk('input', 'iv', String(step.iterations || 100000), 'iterations', v => { step.iterations = Number(v) || 100000; }));
+      }
+    } else {
+      box.appendChild(mk('input', 'k', step.key, 'key', v => { step.key = v; }));
+      box.appendChild(sel([['utf8', 'utf8'], ['hex', 'hex'], ['base64', 'base64']], step.keyEnc, v => { step.keyEnc = v; }));
+      if (step.mode !== 'ecb') {
+        box.appendChild(mk('input', 'iv', step.iv, 'iv', v => { step.iv = v; }));
+        box.appendChild(sel([['utf8', 'utf8'], ['hex', 'hex'], ['base64', 'base64']], step.ivEnc, v => { step.ivEnc = v; }));
+      }
     }
     box.appendChild(sel([['auto', 'PKCS7'], ['none', '不填充']], step.padding, v => { step.padding = v; }));
     if (step.mode === 'gcm') {
-      box.appendChild(mk('input', 'iv', step.authTag, 'authTag(hex)', v => { step.authTag = v; }));
+      box.appendChild(mk('input', 'iv', step.authTag, 'authTag(base64/hex)', v => { step.authTag = v; }));
+      box.appendChild(sel([['base64', 'authTag=base64'], ['hex', 'authTag=hex']], step.authTagEnc || 'base64', v => { step.authTagEnc = v; }));
       box.appendChild(mk('input', 'iv', step.aad, 'AAD', v => { step.aad = v; }));
     }
   } else if (step.type === 'rsa') {
     box.appendChild(sel([['decrypt', '私钥解密'], ['encrypt', '公钥加密'], ['sign', '私钥签名'], ['verify', '公钥验签']], step.dir, v => { step.dir = v; renderCrypt(); }));
     if (step.dir === 'encrypt' || step.dir === 'decrypt') {
-      box.appendChild(sel([['pkcs1', 'PKCS1'], ['oaep', 'OAEP-SHA256']], step.padding, v => { step.padding = v; }));
+      box.appendChild(sel([['pkcs1', 'PKCS1'], ['oaep', 'OAEP']], step.padding, v => { step.padding = v; renderCrypt(); }));
+      if (step.padding === 'oaep') {
+        box.appendChild(sel([['sha256', 'OAEP-SHA256'], ['sha1', 'OAEP-SHA1']], step.oaepHash || 'sha256', v => { step.oaepHash = v; }));
+      }
+    }
+    if (step.dir === 'sign' || step.dir === 'verify') {
+      box.appendChild(sel([['sha256', 'SHA256'], ['sha1', 'SHA1'], ['sha512', 'SHA512']], step.hash || 'sha256', v => { step.hash = v; }));
     }
     if (step.dir === 'verify') {
       box.appendChild(mk('input', 'k', step.signature, '签名(base64)', v => { step.signature = v; }));
     }
     const ta = document.createElement('textarea');
-    ta.className = 'rsakey'; ta.value = step.key || ''; ta.placeholder = 'PEM 密钥';
+    ta.className = 'rsakey'; ta.value = step.key || ''; ta.placeholder = 'PEM 密钥（公钥或私钥）';
     ta.addEventListener('input', () => { step.key = ta.value; });
     box.appendChild(ta);
   } else if (step.type === 'hash') {

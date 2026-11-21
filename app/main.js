@@ -774,6 +774,9 @@ ipcMain.handle('smbAction', async (event, req) => {
 
 /* ---------------- 加解密工作台（Node crypto） ---------------- */
 const crypto = require('crypto');
+const kdf = require('./crypt/kdf');
+const rsa = require('./crypt/rsa');
+const sm4 = require('./crypt/sm4');
 
 function decodeKey(value, enc) {
   const v = String(value || '');
@@ -824,42 +827,58 @@ function applyStep(buf, step) {
   if (type === 'rsa') {
     const key = String(s.key || '');
     if (!key) throw new Error('RSA 需要 PEM 密钥');
-    if (dir === 'sign') {
-      const sg = crypto.createSign('RSA-SHA256');
-      sg.update(buf);
-      return sg.sign(key);
-    }
+    const padding = s.padding === 'oaep' ? 'oaep' : 'pkcs1';
+    const oaepHash = s.oaepHash || 'sha256';
+    if (dir === 'encrypt') return rsa.publicEncrypt(key, buf, { padding, oaepHash });
+    if (dir === 'decrypt') return rsa.privateDecrypt(key, buf, { padding, oaepHash });
+    if (dir === 'sign') return rsa.sign(key, buf, { hash: s.hash || 'sha256' });
     if (dir === 'verify') {
-      const vf = crypto.createVerify('RSA-SHA256');
-      vf.update(buf);
-      return Buffer.from(vf.verify(key, Buffer.from(String(s.signature || ''), 'base64')) ? 'verified' : 'invalid', 'utf8');
+      const ok = rsa.verify(key, buf, Buffer.from(String(s.signature || ''), 'base64'), { hash: s.hash || 'sha256' });
+      return Buffer.from(ok ? 'verified' : 'invalid', 'utf8');
     }
-    if (dir === 'encrypt') {
-      const opt = { key, padding: s.padding === 'oaep' ? crypto.constants.RSA_PKCS1_OAEP_PADDING : crypto.constants.RSA_PKCS1_PADDING };
-      if (s.padding === 'oaep') opt.oaepHash = 'sha256';
-      return crypto.publicEncrypt(opt, buf);
-    }
-    const opt = { key, padding: s.padding === 'oaep' ? crypto.constants.RSA_PKCS1_OAEP_PADDING : crypto.constants.RSA_PKCS1_PADDING };
-    if (s.padding === 'oaep') opt.oaepHash = 'sha256';
-    return crypto.privateDecrypt(opt, buf);
+    throw new Error('未知 RSA 方向 ' + dir);
   }
   if (['aes', 'des', '3des', 'sm4'].includes(type)) {
-    const key = decodeKey(s.key, s.keyEnc);
     const mode = String(s.mode || 'cbc').toLowerCase();
+    const defaultKeyLen = type === 'aes' ? 32 : type === 'sm4' ? 16 : type === 'des' ? 8 : 24;
+    let key;
+    let iv = null;
+    if (s.keySource === 'kdf') {
+      const ivLen = mode === 'ecb' ? 0 : (mode === 'gcm' ? 12 : 16);
+      const derived = kdf.derive({
+        algo: s.kdfAlgo || 'evp-md5',
+        password: String(s.password || ''),
+        salt: decodeKey(s.salt, s.saltEnc || 'utf8'),
+        iterations: Number(s.iterations) || 100000,
+        keyLen: defaultKeyLen,
+        ivLen
+      });
+      key = derived.key;
+      iv = ivLen ? derived.iv : null;
+    } else {
+      key = decodeKey(s.key, s.keyEnc);
+      iv = mode === 'ecb' ? null : decodeKey(s.iv, s.ivEnc);
+    }
+
+    if (type === 'sm4') {
+      if (mode !== 'cbc' && mode !== 'ecb') throw new Error('SM4 只支持 CBC/ECB');
+      const pad = s.padding === 'none' ? 'none' : 'pkcs7';
+      if (mode === 'cbc' && (!iv || iv.length !== 16)) throw new Error('SM4-CBC 需要 16 字节 IV');
+      return dir === 'encrypt'
+        ? (mode === 'cbc' ? sm4.encryptCBC(key, iv, buf, { padding: pad }) : sm4.encryptECB(key, buf, { padding: pad }))
+        : (mode === 'cbc' ? sm4.decryptCBC(key, iv, buf, { padding: pad }) : sm4.decryptECB(key, buf, { padding: pad }));
+    }
+
     const name = cipherName(type, mode, key.length);
     if (!crypto.getCiphers().includes(name)) throw new Error('当前 Node/OpenSSL 不支持 ' + name);
-    const iv = mode === 'ecb' ? null : decodeKey(s.iv, s.ivEnc);
     const opts = {};
     if (mode !== 'ecb' && iv) opts.iv = iv;
-    // authTag 不能通过 options 传入，必须创建后调用 setAuthTag
     const c = dir === 'encrypt' ? crypto.createCipheriv(name, key, iv, opts) : crypto.createDecipheriv(name, key, iv, opts);
     if (mode === 'gcm' && dir === 'decrypt' && s.authTag) c.setAuthTag(decodeKey(s.authTag, s.authTagEnc || 'hex'));
     if (mode === 'gcm' && s.aad) c.setAAD(Buffer.from(String(s.aad), 'utf8'));
     if (s.padding === 'none') c.setAutoPadding(false);
     let out = Buffer.concat([c.update(buf), c.final()]);
-    if (mode === 'gcm' && dir === 'encrypt') {
-      out = Buffer.concat([out, c.getAuthTag()]);
-    }
+    if (mode === 'gcm' && dir === 'encrypt') out = Buffer.concat([out, c.getAuthTag()]);
     return out;
   }
   throw new Error('未知步骤类型 ' + type);
