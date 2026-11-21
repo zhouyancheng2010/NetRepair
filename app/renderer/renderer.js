@@ -2964,6 +2964,37 @@ function cryptStepEl(step, i) {
     ta.className = 'rsakey'; ta.value = step.key || ''; ta.placeholder = 'PEM 密钥（公钥或私钥）';
     ta.addEventListener('input', () => { step.key = ta.value; });
     box.appendChild(ta);
+
+    const infoBtn = document.createElement('button');
+    infoBtn.className = 'btn ghost tiny';
+    infoBtn.textContent = '密钥信息';
+    infoBtn.addEventListener('click', async () => {
+      const r = await window.api.rsaInspect({ pem: step.key });
+      if (r && r.ok) window.alert('类型：' + r.type + '\n位数：' + r.bits + '\n指纹：' + String(r.fingerprintSha256).slice(0, 32) + '…');
+      else toast('解析失败：' + ((r && r.error) || ''), 'err');
+    });
+    box.appendChild(infoBtn);
+
+    if (step.dir === 'sign') {
+      const cmpBtn = document.createElement('button');
+      cmpBtn.className = 'btn ghost tiny';
+      cmpBtn.textContent = '复算签名';
+      cmpBtn.addEventListener('click', async () => {
+        const r = await window.api.rsaCompareSignature({
+          pem: step.key, data: $('cryptInput').value, signature: step.signature || '', hash: step.hash || 'sha256'
+        });
+        if (!r || !r.ok) { toast('复算失败：' + ((r && r.error) || ''), 'err'); return; }
+        toast(r.match ? '签名一致（PKCS#1 v1.5 确定性）' : '签名不一致', r.match ? 'ok' : 'err');
+      });
+      box.appendChild(cmpBtn);
+    }
+
+    if (step.dir === 'encrypt') {
+      const warn = document.createElement('span');
+      warn.style.cssText = 'font-size:11px;color:#a86a00';
+      warn.textContent = 'RSA 加密含随机填充，无法复算比对；需私钥解密核对';
+      box.appendChild(warn);
+    }
   } else if (step.type === 'sm2') {
     box.appendChild(sel([['verify', '验签'], ['sign', '签名']], step.dir, v => { step.dir = v; renderCrypt(); }));
     box.appendChild(mk('input', 'k', step.userId, 'userId', v => { step.userId = v; }));
@@ -3056,6 +3087,7 @@ function isUsableProbe(p) {
   if (p.type === 'crypto.subtle') return !!(d.keyB64 && (d.cipherB64 || d.resultB64) && (d.dataB64 || d.resultB64));
   if (p.type === 'cryptojs') return !!(d.outputB64 || d.outputStr) && !!(d.keyB64 || d.keyHex || d.keyStr);
   if (p.type === 'sm2') return !!(d.publicKey || d.privateKey);
+  if (p.type === 'sm4') return !!(d.keyB64 || d.keyHex) && !!(d.outputB64 || d.outputB64Full || d.outputStr);
   return false;
 }
 
@@ -3105,7 +3137,7 @@ async function applyProbeToCrypt(p) {
     const keyB64 = d.keyB64 || '';
     const keyHex = d.keyHex || '';
     plainText = isEncrypt ? d.input : (d.outputStr || '');
-    const ciphertext = isEncrypt ? (d.outputB64 || '') : (d.inputB64 || (d.input ? btoa(d.input) : ''));
+    const ciphertext = isEncrypt ? (d.outputB64Full || d.outputB64 || '') : (d.inputB64Full || d.inputB64 || (d.input ? btoa(d.input) : ''));
 
     // 口令模式：CryptoJS 输出带 Salted__ 头，salt 自动拆出并走 KDF
     if (d.keyStr) {
@@ -3140,7 +3172,7 @@ async function applyProbeToCrypt(p) {
     const isVerify = /Verify/i.test(d.op);
     const isSign = /Signature/i.test(d.op);
     if (isVerify || isSign) {
-      const sig = String(d.signature || d.output || '');
+      const sig = String(d.signatureHex || d.signature || d.outputHex || d.output || '');
       if (!sig) { toast('这条 SM2 事件没有签名', 'err'); return; }
       cryptState.steps = [{ type: 'sm2', dir: 'verify', userId: '1234567812345678', publicKey: pub, signature: sig, sigEnc: 'hex' }];
       $('cryptInput').value = d.input || '';
@@ -3156,6 +3188,30 @@ async function applyProbeToCrypt(p) {
     cryptState.steps = [{ type: 'sm2', dir: 'verify', userId: '1234567812345678', publicKey: pub, signature: '', sigEnc: 'hex' }];
     renderCrypt();
     toast('已带入公钥；SM2 加密需要私钥才能解密，工作台无法用公钥还原密文', 'ok');
+    return;
+  }
+
+  if (p.type === 'sm4') {
+    const keyB64 = d.keyB64 || '';
+    const keyHex = d.keyHex || '';
+    if (!keyB64 && !keyHex) { toast('SM4 事件没有 key，无法还原', 'err'); return; }
+    const mode = String(d.mode || 'cbc').toLowerCase();
+    const cipher = String(d.outputB64Full || d.outputB64 || d.outputStr || '');
+    const plain = String(d.input || '');
+    const isHex = /^[0-9a-fA-F]+$/.test(cipher) && cipher.length % 2 === 0;
+    cryptState.steps = [{
+      type: 'sm4', dir: 'decrypt', mode: mode === 'ecb' ? 'ecb' : 'cbc',
+      key: keyB64 || keyHex, keyEnc: keyB64 ? 'base64' : 'hex',
+      iv: d.ivB64 || '', ivEnc: 'base64', padding: 'auto'
+    }];
+    $('cryptInput').value = cipher;
+    $('cryptInEnc').value = isHex && !d.outputB64 ? 'hex' : 'base64';
+    $('cryptOutEnc').value = 'utf8';
+    $('cryptExpected').value = plain;
+    renderCrypt();
+    await runCrypt();
+    const got = $('cryptOutput').textContent.split('\n')[0];
+    toast(!plain || got === plain ? '已按 SM4 带入并解密' : '已带入，但明文不一致，请核对 key/iv/模式', (!plain || got === plain) ? 'ok' : 'err');
     return;
   }
 

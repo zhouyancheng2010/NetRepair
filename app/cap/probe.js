@@ -6,7 +6,10 @@
   if (window.__SAFECENTER_PROBE__) return;
   window.__SAFECENTER_PROBE__ = true;
 
-  const MAX = 4000;
+  const MAX = 4000;                       // 展示字段（input/output/…）的字符上限
+  const MAX_FULL_BYTES = 4 * 1024 * 1024; // fullB64/fullHex 的原始字节上限
+  const MAX_EVENT_BYTES = 8 * 1024 * 1024; // 单条 __PROBE__ 事件的 JSON 上限
+  const TRUNCATED_MARK = '…(truncated)';
   const btoaOrig = window.btoa.bind(window);
   const atobOrig = window.atob.bind(window);
 
@@ -52,8 +55,139 @@
       return String(v);
     } catch (e) { return '[unserializable]'; }
   }
+
+  /* ---------------- 字节类字段的“全量”采集 ----------------
+   * bytesOf/b64/hex 保持原样，供既有字段使用；
+   * fullB64/fullHex 额外提供 4MB 上限的完整字节，超限时截断并追加 …(truncated)。
+   */
+  function clipBytes(bytes) {
+    if (bytes.byteLength <= MAX_FULL_BYTES) {
+      return { bytes: bytes, totalBytes: bytes.byteLength, truncated: false };
+    }
+    return { bytes: bytes.subarray(0, MAX_FULL_BYTES), totalBytes: bytes.byteLength, truncated: true };
+  }
+  function fullBytesInfo(v) {
+    try {
+      if (v == null) return { bytes: null, totalBytes: 0, truncated: false };
+      if (typeof v === 'string') {
+        // 先按字符数粗剪，避免为一个超长字符串分配多份 TextEncoder 结果。
+        const sliced = v.length > MAX_FULL_BYTES ? v.slice(0, MAX_FULL_BYTES) : v;
+        const enc = new TextEncoder().encode(sliced);
+        if (enc.byteLength <= MAX_FULL_BYTES) {
+          return { bytes: enc, totalBytes: enc.byteLength, truncated: v.length > MAX_FULL_BYTES };
+        }
+        return { bytes: enc.subarray(0, MAX_FULL_BYTES), totalBytes: enc.byteLength, truncated: true };
+      }
+      if (v instanceof ArrayBuffer) return clipBytes(new Uint8Array(v));
+      if (ArrayBuffer.isView(v)) return clipBytes(new Uint8Array(v.buffer, v.byteOffset, v.byteLength));
+      if (v && v.words && typeof v.sigBytes === 'number') {
+        const total = Math.max(0, v.sigBytes | 0);
+        const take = Math.min(total, MAX_FULL_BYTES);
+        const out = new Uint8Array(take);
+        for (let i = 0; i < take; i++) out[i] = (v.words[i >>> 2] >>> (24 - (i % 4) * 8)) & 0xff;
+        return { bytes: out, totalBytes: total, truncated: total > take };
+      }
+      return { bytes: null, totalBytes: 0, truncated: false };
+    } catch (e) { return { bytes: null, totalBytes: 0, truncated: false }; }
+  }
+  function b64OfBytes(b) {
+    let s = '';
+    for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+    return btoaOrig(s);
+  }
+  const HEX_TABLE = [];
+  for (let i = 0; i < 256; i++) HEX_TABLE.push(i.toString(16).padStart(2, '0'));
+  function hexOfBytes(b) {
+    const parts = new Array(b.length);
+    for (let i = 0; i < b.length; i++) parts[i] = HEX_TABLE[b[i]];
+    return parts.join('');
+  }
+  function fullB64Info(v) {
+    const info = fullBytesInfo(v);
+    if (!info.bytes) return { text: '', totalBytes: info.totalBytes, truncated: false };
+    return {
+      text: b64OfBytes(info.bytes) + (info.truncated ? TRUNCATED_MARK : ''),
+      totalBytes: info.totalBytes,
+      truncated: info.truncated
+    };
+  }
+  function fullHexInfo(v) {
+    const info = fullBytesInfo(v);
+    if (!info.bytes) return { text: '', totalBytes: info.totalBytes, truncated: false };
+    return {
+      text: hexOfBytes(info.bytes) + (info.truncated ? TRUNCATED_MARK : ''),
+      totalBytes: info.totalBytes,
+      truncated: info.truncated
+    };
+  }
+  function fullB64(v) { return fullB64Info(v).text; }
+  function fullHex(v) { return fullHexInfo(v).text; }
+  function isHexString(v) {
+    return typeof v === 'string' && v.length > 0 && v.length % 2 === 0 && /^[0-9a-fA-F]+$/.test(v);
+  }
+
+  /* ---------------- 事件发送（超过 8MB 只发摘要） ---------------- */
+  function utf8Length(s) {
+    let n = 0;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (c < 0x80) n += 1;
+      else if (c < 0x800) n += 2;
+      else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) { n += 4; i++; }
+      else n += 3;
+    }
+    return n;
+  }
+  function roughSize(data) {
+    let n = 0;
+    try {
+      if (data && typeof data === 'object') {
+        Object.keys(data).forEach(function (k) {
+          const v = data[k];
+          if (typeof v === 'string') n += v.length + k.length + 4;
+        });
+      }
+    } catch (e) {}
+    return n;
+  }
+  function summarizeEvent(type, data, bytes) {
+    const out = {
+      type: type,
+      summary: true,
+      op: (data && data.op) || '',
+      bytes: bytes,
+      reason: 'single probe event exceeds 8MB; body omitted'
+    };
+    const lengths = {};
+    const truncated = {};
+    try {
+      Object.keys(data || {}).forEach(function (k) {
+        const v = data[k];
+        if (typeof v === 'string') lengths[k] = v.length;
+        else if (typeof v === 'number' || typeof v === 'boolean' || v === null) out[k] = v;
+        if (/Truncated$/.test(k) && v === true) truncated[k] = true;
+      });
+    } catch (e) {}
+    out.lengths = lengths;
+    out.truncated = truncated;
+    return out;
+  }
   function send(type, data) {
-    try { console.log('__PROBE__' + JSON.stringify({ type, data, t: Date.now() })); } catch (e) {}
+    try {
+      const payload = { type: type, data: data, t: Date.now() };
+      const rough = roughSize(data);
+      let json = null;
+      if (rough <= MAX_EVENT_BYTES) {
+        try { json = JSON.stringify(payload); } catch (e) { json = null; }
+      }
+      const bytes = json == null ? rough : utf8Length(json);
+      if (json != null && bytes <= MAX_EVENT_BYTES) {
+        console.log('__PROBE__' + json);
+        return;
+      }
+      console.warn('[SAFECENTER_PROBE] 事件 ' + type + ' 约 ' + bytes + ' 字节，超过 8MB 上限，仅发送摘要（正文已省略）');
+      console.log('__PROBE__' + JSON.stringify({ type: type, data: summarizeEvent(type, data, bytes), t: Date.now() }));
+    } catch (e) {}
   }
   function stack() {
     try { return (new Error()).stack.split('\n').slice(2, 6).join('\n'); } catch (e) { return ''; }
@@ -160,25 +294,78 @@
           const args = Array.prototype.slice.call(arguments);
           const cfg = args[2] || {};
           const out = orig.apply(this, args);
+          const outBytes = out && out.ciphertext ? out.ciphertext : out;
+          const inFull = fullB64Info(args[0]);
+          const outFull = fullB64Info(outBytes);
+          const outStrRaw = out && out.toString ? out.toString() : '';
           send('cryptojs', {
             alg: alg,
             op: fn,
             input: str(args[0]),
             inputB64: typeof args[0] === 'string' ? b64(args[0]) : '',
+            inputB64Full: inFull.text,
+            inputB64FullTruncated: inFull.truncated,
             keyB64: b64(args[1]),
             keyHex: hex(args[1]),
             keyStr: typeof args[1] === 'string' ? args[1] : '',
             ivB64: cfg.iv ? b64(cfg.iv) : '',
             mode: cfg.mode && cfg.mode.name ? String(cfg.mode.name) : '',
             padding: cfg.padding && cfg.padding.name ? String(cfg.padding.name) : '',
-            outputStr: out && out.toString ? out.toString() : '',
+            outputStr: str(outStrRaw),
+            outputStrTruncated: outStrRaw.length > MAX,
             outputB64: out && out.ciphertext ? b64(out.ciphertext) : b64(out),
+            outputB64Full: outFull.text,
+            outputB64FullTruncated: outFull.truncated,
             stack: stack()
           });
           return out;
         };
       });
     });
+  }
+
+  // sm-crypto 的 sm4（window.smCrypto.sm4 或页面直接暴露的 window.sm4）
+  function hookSm4(lib, label) {
+    if (!lib || (typeof lib !== 'object' && typeof lib !== 'function')) return;
+    ['encrypt', 'decrypt'].forEach(function (fn) {
+      if (typeof lib[fn] !== 'function') return;
+      const orig = lib[fn];
+      lib[fn] = function () {
+        const args = Array.prototype.slice.call(arguments);
+        const cfg = args[2] || {};
+        const out = orig.apply(this, args);
+        const inFull = fullB64Info(args[0]);
+        const outFull = fullB64Info(out);
+        const outStrRaw = out && out.toString ? out.toString() : (out == null ? '' : String(out));
+        const mode = cfg.mode && cfg.mode.name ? String(cfg.mode.name) : (typeof cfg.mode === 'string' ? cfg.mode : '');
+        const padding = cfg.padding && cfg.padding.name ? String(cfg.padding.name) : (typeof cfg.padding === 'string' ? cfg.padding : '');
+        send('sm4', {
+          lib: label,
+          op: fn,
+          input: str(args[0]),
+          inputB64: typeof args[0] === 'string' ? b64(args[0]) : '',
+          inputB64Full: inFull.text,
+          inputB64FullTruncated: inFull.truncated,
+          keyB64: b64(args[1]),
+          keyHex: hex(args[1]),
+          keyStr: typeof args[1] === 'string' ? args[1] : '',
+          ivB64: cfg.iv ? b64(cfg.iv) : '',
+          mode: mode,
+          padding: padding,
+          outputStr: str(outStrRaw),
+          outputStrTruncated: outStrRaw.length > MAX,
+          outputB64: b64(out),
+          outputB64Full: outFull.text,
+          outputB64FullTruncated: outFull.truncated,
+          stack: stack()
+        });
+        return out;
+      };
+    });
+  }
+  hookSm4(window.sm4, 'sm4');
+  if (window.smCrypto && window.smCrypto.sm4 && window.smCrypto.sm4 !== window.sm4) {
+    hookSm4(window.smCrypto.sm4, 'smCrypto.sm4');
   }
   hookLib('CryptoJS');
   hookLib('JSEncrypt');
@@ -202,14 +389,40 @@
       window.sm2[fn] = function () {
         const args = Array.prototype.slice.call(arguments);
         const out = orig.apply(this, args);
+        const outDisplay = str(out);
+        const sigRaw = fn === 'doVerifySignature' ? args[1] : (fn === 'doSignature' ? out : '');
+        const inB64 = fullB64Info(args[0]);
+        const inHex = fullHexInfo(args[0]);
+        const outB64 = fullB64Info(out);
+        // 约定：out 本身是 hex 字符串时原样保留，否则对字节做 fullHex。
+        const outHex = (typeof out === 'string' && isHexString(out))
+          ? { text: out, truncated: false }
+          : fullHexInfo(out);
+        // 签名参数本身通常就是 hex 字符串：与 outputHex 同一约定，hex 原样保留。
+        const sigHex = fn === 'doVerifySignature'
+          ? ((typeof args[1] === 'string' && isHexString(args[1]))
+            ? { text: args[1], truncated: false }
+            : fullHexInfo(args[1]))
+          : { text: '', truncated: false };
         const info = {
           op: fn,
           input: str(args[0]),
+          inputB64: inB64.text,
+          inputB64Truncated: inB64.truncated,
+          inputHex: inHex.text,
+          inputHexTruncated: inHex.truncated,
           publicKey: pubOf(args),
           privateKey: typeof args[1] === 'string' && /^[0-9a-fA-F]{64}$/.test(args[1]) ? args[1] : '',
-          output: typeof out === 'string' ? out : str(out),
-          outputB64: b64(out),
-          signature: fn === 'doVerifySignature' ? str(args[1]) : (fn === 'doSignature' ? str(out) : ''),
+          output: outDisplay,
+          outputTruncated: outDisplay.length > MAX,
+          outputB64: outB64.text,
+          outputB64Truncated: outB64.truncated,
+          outputHex: outHex.text,
+          outputHexTruncated: outHex.truncated,
+          signature: str(sigRaw),
+          signatureTruncated: typeof sigRaw === 'string' && sigRaw.length > MAX,
+          signatureHex: sigHex.text,
+          signatureHexTruncated: sigHex.truncated,
           mode: typeof args[2] === 'number' ? args[2] : (args[2] && args[2].mode) || '',
           stack: stack()
         };

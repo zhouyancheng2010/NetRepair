@@ -779,6 +779,7 @@ const rsa = require('./crypt/rsa');
 const sm4 = require('./crypt/sm4');
 const cryptojs = require('./crypt/cryptojs');
 const sm2 = require('./crypt/sm2');
+const rsaCheck = require('./crypt/rsa-check');
 
 function decodeKey(value, enc) {
   const v = String(value || '');
@@ -942,6 +943,18 @@ ipcMain.handle('cryptVerify', async (event, req) => {
     return { ok: false, error: e.message };
   }
 });
+
+ipcMain.handle('rsaInspect', async (event, req) => {
+  try { return Object.assign({ ok: true }, rsaCheck.inspectKey(String((req || {}).pem || ''))); }
+  catch (e) { return { ok: false, error: e.message }; }
+});
+
+ipcMain.handle('rsaCompareSignature', async (event, req) => {
+  try { return Object.assign({ ok: true }, rsaCheck.compareSignature(req || {})); }
+  catch (e) { return { ok: false, error: e.message }; }
+});
+
+ipcMain.handle('rsaExplain', async () => ({ ok: true, text: rsaCheck.explainEncryptionRandomness(), reencrypt: rsaCheck.canReencryptMatch('pkcs1') }));
 
 ipcMain.handle('cryptojsStep', async (event, req) => {
   try {
