@@ -710,6 +710,8 @@ function bindEvents() {
   $('btnCryptFile').addEventListener('click', () => $('cryptFile').click());
   $('cryptFile').addEventListener('change', readCryptFile);
   $('btnCryptSave').addEventListener('click', saveCryptScheme);
+  $('btnCryptExportFile').addEventListener('click', exportSchemeFile);
+  $('btnCryptImportFile').addEventListener('click', importSchemeFile);
   $('btnCryptLoad').addEventListener('click', loadCryptScheme);
   $('btnCryptFromCap').addEventListener('click', cryptFromCapture);
   $('btnCryptFromProbe').addEventListener('click', cryptFromProbe);
@@ -2996,14 +2998,22 @@ function cryptStepEl(step, i) {
       box.appendChild(warn);
     }
   } else if (step.type === 'sm2') {
-    box.appendChild(sel([['verify', '验签'], ['sign', '签名']], step.dir, v => { step.dir = v; renderCrypt(); }));
-    box.appendChild(mk('input', 'k', step.userId, 'userId', v => { step.userId = v; }));
+    box.appendChild(sel([['verify', '验签'], ['sign', '签名'], ['encrypt', '公钥加密'], ['decrypt', '私钥解密']], step.dir, v => { step.dir = v; renderCrypt(); }));
+    box.appendChild(sel([['C1C3C2', 'C1C3C2'], ['C1C2C3', 'C1C2C3']], step.sm2Mode || 'C1C3C2', v => { step.sm2Mode = v; }));
+    if (step.dir === 'verify' || step.dir === 'sign') {
+      box.appendChild(mk('input', 'k', step.userId, 'userId', v => { step.userId = v; }));
+    }
     if (step.dir === 'verify') {
       box.appendChild(mk('input', 'k', step.publicKey, '公钥 hex(04||x||y)', v => { step.publicKey = v; }));
       box.appendChild(mk('input', 'iv', step.signature, '签名', v => { step.signature = v; }));
       box.appendChild(sel([['base64', '签名=base64'], ['hex', '签名=hex']], step.sigEnc || 'base64', v => { step.sigEnc = v; }));
-    } else {
+    } else if (step.dir === 'sign' || step.dir === 'decrypt') {
       box.appendChild(mk('input', 'k', step.privateKey, '私钥 hex', v => { step.privateKey = v; }));
+      if (step.dir === 'decrypt') {
+        box.appendChild(sel([['hex', '密文=hex'], ['base64', '密文=base64']], step.cipherEnc || 'hex', v => { step.cipherEnc = v; }));
+      }
+    } else {
+      box.appendChild(mk('input', 'k', step.publicKey, '公钥 hex(04||x||y)', v => { step.publicKey = v; }));
     }
   } else if (step.type === 'hash') {
     box.appendChild(sel([['md5', 'MD5'], ['sha1', 'SHA1'], ['sha256', 'SHA256'], ['sha512', 'SHA512']], step.alg, v => { step.alg = v; }));
@@ -3167,10 +3177,32 @@ async function applyProbeToCrypt(p) {
 
   if (p.type === 'sm2') {
     const raw = String(d.publicKey || '');
-    if (!raw) { toast('这条 SM2 事件没有可用公钥', 'err'); return; }
-    const pub = raw.slice(0, 2).toLowerCase() === '04' ? raw : '04' + raw;
+    const pub = raw ? (raw.slice(0, 2).toLowerCase() === '04' ? raw : '04' + raw) : '';
     const isVerify = /Verify/i.test(d.op);
     const isSign = /Signature/i.test(d.op);
+    const isDecrypt = /Decrypt/i.test(d.op);
+    const isEncrypt = /Encrypt/i.test(d.op) && !isDecrypt;
+    if (isDecrypt && d.privateKey) {
+      cryptState.steps = [{ type: 'sm2', dir: 'decrypt', privateKey: String(d.privateKey), sm2Mode: 'C1C3C2', cipherEnc: 'hex' }];
+      $('cryptInput').value = String(d.input || '');
+      $('cryptInEnc').value = /^[0-9a-fA-F]+$/.test(String(d.input || '')) ? 'hex' : 'base64';
+      $('cryptOutEnc').value = 'utf8';
+      $('cryptExpected').value = String(d.output || '');
+      renderCrypt();
+      await runCrypt();
+      const got = $('cryptOutput').textContent.split('\n')[0];
+      toast(got && got === String(d.output || '') ? '已用探针里的私钥解密成功' : '已带入私钥解密，请核对结果', 'ok');
+      return;
+    }
+    if (!pub) { toast('这条 SM2 事件没有可用公钥', 'err'); return; }
+    if (isEncrypt) {
+      cryptState.steps = [{ type: 'sm2', dir: 'encrypt', publicKey: pub, sm2Mode: 'C1C3C2' }];
+      $('cryptInput').value = String(d.input || '');
+      $('cryptInEnc').value = 'utf8';
+      renderCrypt();
+      toast('已带入 SM2 公钥加密步骤（每次密文不同，属正常随机）', 'ok');
+      return;
+    }
     if (isVerify || isSign) {
       const sig = String(d.signatureHex || d.signature || d.outputHex || d.output || '');
       if (!sig) { toast('这条 SM2 事件没有签名', 'err'); return; }
@@ -3270,4 +3302,38 @@ function loadCryptScheme() {
   $('cryptOutEnc').value = all[name].outEnc || 'utf8';
   renderCrypt();
   toast('已加载方案：' + name, 'ok');
+}
+
+
+async function exportSchemeFile() {
+  let all = {};
+  try { all = JSON.parse(localStorage.getItem('cryptSchemes') || '{}'); } catch (e) {}
+  const list = Object.entries(all).map(([name, v]) => ({
+    version: 2, name, createdAt: new Date().toISOString(), note: '',
+    inputEnc: v.inEnc || 'utf8', outputEnc: v.outEnc || 'utf8', steps: v.steps || []
+  }));
+  if (!list.length && !cryptState.steps.length) { toast('还没有可导出的方案', 'err'); return; }
+  if (cryptState.steps.length) {
+    list.push({ version: 2, name: '当前方案-' + new Date().toISOString().slice(0, 16).replace('T', ' '), createdAt: new Date().toISOString(), note: '导出时的工作台当前步骤', inputEnc: $('cryptInEnc').value, outputEnc: $('cryptOutEnc').value, steps: cryptState.steps });
+  }
+  const json = JSON.stringify({ version: 2, schemes: list }, null, 2);
+  const r = await window.api.schemeExportFile({ name: '加解密方案', json });
+  if (r && r.ok) toast('已导出 ' + list.length + ' 个方案：' + r.file, 'ok');
+  else if (r && !r.cancelled) toast('导出失败：' + (r.msg || ''), 'err');
+}
+
+async function importSchemeFile() {
+  const r = await window.api.schemeImportFile();
+  if (!r || r.cancelled) return;
+  if (!r.ok) { toast('导入失败：' + (r.error || ''), 'err'); return; }
+  let all = {};
+  try { all = JSON.parse(localStorage.getItem('cryptSchemes') || '{}'); } catch (e) {}
+  let added = 0, replaced = 0;
+  (r.schemes || []).forEach(s => {
+    if (!s || !s.name) return;
+    if (all[s.name]) replaced++; else added++;
+    all[s.name] = { steps: s.steps || [], inEnc: s.inputEnc || 'utf8', outEnc: s.outputEnc || 'utf8' };
+  });
+  localStorage.setItem('cryptSchemes', JSON.stringify(all));
+  toast('已导入：新增 ' + added + '，替换 ' + replaced, 'ok');
 }

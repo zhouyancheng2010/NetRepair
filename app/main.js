@@ -780,6 +780,7 @@ const sm4 = require('./crypt/sm4');
 const cryptojs = require('./crypt/cryptojs');
 const sm2 = require('./crypt/sm2');
 const rsaCheck = require('./crypt/rsa-check');
+const schemes = require('./crypt/schemes');
 
 function decodeKey(value, enc) {
   const v = String(value || '');
@@ -829,6 +830,7 @@ function applyStep(buf, step) {
   }
   if (type === 'sm2') {
     const userId = String(s.userId || '1234567812345678');
+    const mode = String(s.sm2Mode || 'C1C3C2');
     if (dir === 'verify') {
       const sig = Buffer.from(String(s.signature || ''), s.sigEnc === 'hex' ? 'hex' : 'base64');
       const ok = sm2.verify(buf.toString('utf8'), String(s.publicKey || ''), sig, { userId });
@@ -837,8 +839,15 @@ function applyStep(buf, step) {
     if (dir === 'sign') {
       return sm2.sign(buf.toString('utf8'), String(s.privateKey || ''), { userId });
     }
+    if (dir === 'encrypt') {
+      return sm2.encrypt(buf, String(s.publicKey || ''), { mode });
+    }
+    if (dir === 'decrypt') {
+      return sm2.decrypt(buf.toString('hex'), String(s.privateKey || ''), { mode });
+    }
     throw new Error('未知 SM2 方向 ' + dir);
   }
+
   if (type === 'rsa') {
     const key = String(s.key || '');
     if (!key) throw new Error('RSA 需要 PEM 密钥');
@@ -939,6 +948,34 @@ ipcMain.handle('cryptVerify', async (event, req) => {
       if (diff < 0) diff = n;
     }
     return { ok: true, output: got, match: a === b, gotLen: got.length, expLen: expected.length, diff };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
+ipcMain.handle('schemeExportFile', async (event, req) => {
+  const r = await dialog.showSaveDialog(win, {
+    title: '导出加解密方案',
+    defaultPath: path.join(app.getPath('documents'), String((req || {}).name || '加解密方案') + '.json'),
+    filters: [{ name: 'JSON', extensions: ['json'] }]
+  });
+  if (r.canceled || !r.filePath) return { ok: false, cancelled: true };
+  try { fs.writeFileSync(r.filePath, String((req || {}).json || '{}'), 'utf8'); }
+  catch (e) { return { ok: false, msg: e.message }; }
+  return { ok: true, file: r.filePath };
+});
+
+ipcMain.handle('schemeImportFile', async () => {
+  const r = await dialog.showOpenDialog(win, {
+    title: '导入加解密方案',
+    filters: [{ name: 'JSON', extensions: ['json'] }],
+    properties: ['openFile']
+  });
+  if (r.canceled || !r.filePaths.length) return { ok: false, cancelled: true };
+  try {
+    const text = fs.readFileSync(r.filePaths[0], 'utf8');
+    const parsed = schemes.fromImportBundle(text);
+    return { ok: true, schemes: parsed.schemes, version: parsed.version, file: r.filePaths[0] };
   } catch (e) {
     return { ok: false, error: e.message };
   }

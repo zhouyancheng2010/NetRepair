@@ -106,6 +106,8 @@ contextBridge.exposeInMainWorld('api', {
   cryptVerify: (req) => ipcRenderer.invoke('cryptVerify', req),
   cryptCiphers: () => ipcRenderer.invoke('cryptCiphers'),
   cryptojsStep: (req) => ipcRenderer.invoke('cryptojsStep', req),
+  schemeExportFile: (req) => ipcRenderer.invoke('schemeExportFile', req),
+  schemeImportFile: () => ipcRenderer.invoke('schemeImportFile'),
   rsaInspect: (req) => ipcRenderer.invoke('rsaInspect', req),
   rsaCompareSignature: (req) => ipcRenderer.invoke('rsaCompareSignature', req),
   rsaExplain: () => ipcRenderer.invoke('rsaExplain'),

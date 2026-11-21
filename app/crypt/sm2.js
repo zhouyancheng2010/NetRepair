@@ -663,10 +663,248 @@ function verifyDigest(digest32, publicKey, signature) {
   return verifyCore(hashToBigInt(digest), pub, parsedSignature);
 }
 
+/* ------------------------------------------------------------------ *
+ * SM2 公钥加密 / 私钥解密（GM/T 0003.4-2012、GB/T 32918.4-2016）
+ * ------------------------------------------------------------------ */
+
+const SM2_CIPHERTEXT_MODES = ['C1C3C2', 'C1C2C3'];
+
+/** 规范化密文布局参数，仅接受 C1C3C2 / C1C2C3；未提供时默认 C1C3C2。 */
+function normalizeCipherMode(mode) {
+  if (mode === undefined) {
+    return 'C1C3C2';
+  }
+  const value = typeof mode === 'string' ? mode.trim().toUpperCase() : '';
+  if (!SM2_CIPHERTEXT_MODES.includes(value)) {
+    throw new Error('mode 必须是 "C1C3C2" 或 "C1C2C3"');
+  }
+  return value;
+}
+
+/**
+ * 密钥派生函数 KDF（GM/T 0003.4-2012 5.4.3）：以 SM3 为杂凑函数，
+ * 输入 Z = x2 || y2，计数器从 1 开始按 32 位大端编码。
+ *
+ * @param {Buffer} z 共享点坐标拼接
+ * @param {number} klen 期望输出字节数
+ * @returns {Buffer} 长度为 klen 的密钥流；klen 为 0 时返回空 Buffer
+ */
+function sm2Kdf(z, klen) {
+  if (!Number.isInteger(klen) || klen < 0) {
+    throw new Error('KDF 输出长度必须是非负整数');
+  }
+  if (klen === 0) {
+    return Buffer.alloc(0);
+  }
+
+  const blocks = Math.ceil(klen / 32);
+  const stream = Buffer.alloc(blocks * 32);
+  const counter = Buffer.alloc(4);
+
+  for (let i = 1; i <= blocks; i++) {
+    counter.writeUInt32BE(i, 0);
+    sm3(Buffer.concat([z, counter])).copy(stream, (i - 1) * 32);
+  }
+
+  return stream.subarray(0, klen);
+}
+
+function isAllZero(bytes) {
+  let acc = 0;
+  for (let i = 0; i < bytes.length; i++) {
+    acc |= bytes[i];
+  }
+  return acc === 0;
+}
+
+/** 定长比较（不提前返回，避免按字节比较带来的时序差异）。 */
+function bytesEqual(left, right) {
+  if (left.length !== right.length) {
+    return false;
+  }
+  let diff = 0;
+  for (let i = 0; i < left.length; i++) {
+    diff |= left[i] ^ right[i];
+  }
+  return diff === 0;
+}
+
+/**
+ * SM2 公钥加密（GM/T 0003.4-2012）。
+ *
+ * 密文布局：
+ * - mode = 'C1C3C2'（默认）：C1(65B, 04||x||y) || C3(32B) || C2
+ * - mode = 'C1C2C3'：C1(65B, 04||x||y) || C2 || C3(32B)
+ *
+ * 加密过程：k ∈ [1, n-1] 随机；C1 = kG；共享点 (x2, y2) = kP；
+ * t = KDF(x2 || y2, klen)；C2 = M xor t；C3 = SM3(x2 || M || y2)。
+ * 若 t 全为 0 则重新选取 k（空明文 klen = 0，KDF 输出空串，按规范直接加密）。
+ *
+ * @param {string|Buffer|Uint8Array} message 明文，字符串按 UTF-8 处理
+ * @param {string|Buffer|{x: string, y: string}} publicKey 公钥，支持 04||x||y 或 x||y
+ * @param {object} [options]
+ * @param {string} [options.mode='C1C3C2'] 密文布局
+ * @returns {Buffer} 密文
+ */
+function encrypt(message, publicKeyHex, options = {}) {
+  const settings = options || {};
+  const mode = normalizeCipherMode(settings.mode);
+  const messageBytes = toBytes(message, 'message');
+
+  const publicKey = parsePublicKey(publicKeyHex);
+  if (!publicKey) {
+    throw new Error('公钥必须是曲线 sm2p256v1 上的有效点');
+  }
+
+  const klen = messageBytes.length;
+
+  for (let attempt = 0; attempt < 1000; attempt++) {
+    const k = randomScalar();
+    const c1 = jToAffine(jMultiply(k, G));
+    if (!c1) {
+      continue;
+    }
+
+    const shared = jToAffine(jMultiply(k, publicKey));
+    if (!shared) {
+      continue;
+    }
+
+    const x2 = bigToBuffer32(shared.x);
+    const y2 = bigToBuffer32(shared.y);
+    const t = sm2Kdf(Buffer.concat([x2, y2]), klen);
+
+    // 规范要求 t 全 0 时更换 k 重试；klen = 0（空明文）时 KDF 输出空串，
+    // 不存在全 0 的密钥流，按规范可直接生成密文。
+    if (klen > 0 && isAllZero(t)) {
+      continue;
+    }
+
+    const c2 = Buffer.alloc(klen);
+    for (let i = 0; i < klen; i++) {
+      c2[i] = messageBytes[i] ^ t[i];
+    }
+    const c3 = sm3(Buffer.concat([x2, messageBytes, y2]));
+
+    const c1Bytes = Buffer.concat([
+      Buffer.from([0x04]),
+      bigToBuffer32(c1.x),
+      bigToBuffer32(c1.y)
+    ]);
+
+    return mode === 'C1C3C2'
+      ? Buffer.concat([c1Bytes, c3, c2])
+      : Buffer.concat([c1Bytes, c2, c3]);
+  }
+
+  throw new Error('SM2 加密失败：随机数重试次数过多');
+}
+
+function toCiphertextBytes(ciphertext) {
+  if (typeof ciphertext === 'string') {
+    const text = ciphertext.trim().replace(/^0x/i, '');
+    if (!/^[0-9a-fA-F]+$/.test(text) || text.length % 2 !== 0) {
+      throw new Error('密文格式错误：十六进制字符串必须是偶数位十六进制');
+    }
+    return Buffer.from(text, 'hex');
+  }
+  if (Buffer.isBuffer(ciphertext)) {
+    return ciphertext;
+  }
+  if (ciphertext instanceof Uint8Array) {
+    return Buffer.from(ciphertext);
+  }
+  throw new Error('密文必须是 Buffer、Uint8Array 或十六进制字符串');
+}
+
+/**
+ * 解析密文首部的 C1 点。规范输出为 65 字节（04 前缀），
+ * 同时兼容部分实现使用的 64 字节无前缀形式。
+ */
+function parseCiphertextC1(bytes) {
+  const candidates = [];
+  if (bytes.length >= 1 && bytes[0] === 0x04) {
+    candidates.push(65);
+  }
+  candidates.push(64);
+
+  for (const c1Length of candidates) {
+    if (bytes.length < c1Length + 32) {
+      continue;
+    }
+    const start = c1Length === 65 ? 1 : 0;
+    const x = BigInt(`0x${bytes.subarray(start, start + 32).toString('hex')}`);
+    const y = BigInt(`0x${bytes.subarray(start + 32, start + 64).toString('hex')}`);
+    if (isOnCurve(x, y)) {
+      return { point: { x, y }, c1Length };
+    }
+  }
+
+  if (bytes.length < 64 + 32) {
+    throw new Error(`SM2 解密失败：密文长度不足（至少 96 字节，实际 ${bytes.length} 字节）`);
+  }
+  throw new Error('SM2 解密失败：C1 不是曲线 sm2p256v1 上的有效点');
+}
+
+/**
+ * SM2 私钥解密（GM/T 0003.4-2012）。
+ *
+ * 校验流程：C1 必须在曲线上；S = d*C1；t = KDF(x2 || y2, klen)；
+ * M = C2 xor t；C3 = SM3(x2 || M || y2) 必须与密文中的 C3 一致。
+ *
+ * @param {Buffer|Uint8Array|string} ciphertext 密文
+ * @param {string} privateKeyHex 私钥（十六进制）
+ * @param {object} [options]
+ * @param {string} [options.mode='C1C3C2'] 密文布局
+ * @returns {Buffer} 明文
+ */
+function decrypt(ciphertext, privateKeyHex, options = {}) {
+  const settings = options || {};
+  const mode = normalizeCipherMode(settings.mode);
+
+  const bytes = toCiphertextBytes(ciphertext);
+  const { point: c1, c1Length } = parseCiphertextC1(bytes);
+  const d = parsePrivateKey(privateKeyHex);
+
+  const shared = jToAffine(jMultiply(d, c1));
+  if (!shared) {
+    throw new Error('SM2 解密失败：共享点为无穷远点');
+  }
+
+  const body = bytes.subarray(c1Length);
+  let c2;
+  let c3;
+  if (mode === 'C1C3C2') {
+    c3 = body.subarray(0, 32);
+    c2 = body.subarray(32);
+  } else {
+    c2 = body.subarray(0, body.length - 32);
+    c3 = body.subarray(body.length - 32);
+  }
+
+  const x2 = bigToBuffer32(shared.x);
+  const y2 = bigToBuffer32(shared.y);
+  const t = sm2Kdf(Buffer.concat([x2, y2]), c2.length);
+
+  const message = Buffer.alloc(c2.length);
+  for (let i = 0; i < c2.length; i++) {
+    message[i] = c2[i] ^ t[i];
+  }
+
+  const expected = sm3(Buffer.concat([x2, message, y2]));
+  if (!bytesEqual(expected, c3)) {
+    throw new Error('SM2 解密失败：C3 校验不通过');
+  }
+
+  return message;
+}
+
 module.exports = {
   sm3,
   getPublicKey,
   sign,
   verify,
-  verifyDigest
+  verifyDigest,
+  encrypt,
+  decrypt
 };
