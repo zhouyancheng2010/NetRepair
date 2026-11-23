@@ -167,7 +167,9 @@ switch ($Mode) {
         command = ''; disabled = $true; locked = [bool]$lockedMap[$bp]
       })
     }
-    Emit @{ ok = $true; items = @($rows); total = $rows.Count }
+    # 已禁用/已锁定的排在最前，避免用户找不到“启用”入口
+    $sorted = @($rows | Sort-Object @{ Expression = { if ($_.disabled) { 0 } elseif ($_.locked) { 1 } else { 2 } } }, @{ Expression = { [string]$_.display } })
+    Emit @{ ok = $true; items = $sorted; total = $sorted.Count }
   }
 
   'disable' {

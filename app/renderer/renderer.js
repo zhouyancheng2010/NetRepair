@@ -3543,6 +3543,9 @@ async function loadCtxMenu(keepScroll) {
   if (!r || !r.ok) { box.innerHTML = '<div class="empty-tip">读取失败：' + ((r && r.error) || '') + '</div>'; return; }
   const items = r.items || [];
   state.ctxItems = items;
+  const offN = items.filter(x => x.disabled).length;
+  const lockN = items.filter(x => x.locked).length;
+  if ($('ctxSummary')) $('ctxSummary').textContent = '共 ' + items.length + ' 项 · 已禁用 ' + offN + ' · 已锁定 ' + lockN;
   box.innerHTML = '';
   if (!items.length) { box.innerHTML = '<div class="empty-tip">没有找到右键菜单项</div>'; return; }
   const q = ($('ctxSearch') && $('ctxSearch').value || '').trim().toLowerCase();
