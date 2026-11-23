@@ -866,7 +866,7 @@ function bindEvents() {
 }
 
 async function boot() {
-  bindEvents();
+  try { bindEvents(); } catch (e) { console.error('bindEvents failed', e); }
   initWindowDrag();
   await loadSettings();
   applySavedSysCols();
@@ -894,7 +894,7 @@ document.addEventListener('DOMContentLoaded', boot);
 // 交互（点击 / 输入 / 下拉 / 滚动 / hover）完全不受影响。
 function initWindowDrag() {
   const NO_DRAG = [
-    '::-webkit-scrollbar', 'canvas', '.scrollbar',
+    'canvas', '.scrollbar',
     'button', 'input', 'select', 'textarea', 'option', 'a', 'label',
     '.switch', '.check-all', '.chip', '.sys-tab', '.sys-thead span.sortable', '.col-resizer'
   ].join(',');

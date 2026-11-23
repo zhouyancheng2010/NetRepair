@@ -142,7 +142,7 @@
       </nav>
 
       <div class="rail-foot">
-        <span class="pill subtle" id="verPill">v2.4.42</span>
+        <span class="pill subtle" id="verPill">v2.4.45</span>
       </div>
     </aside>
 
@@ -639,7 +639,7 @@
         <!-- ============ 启动项 ============ -->
         <section class="view" id="view-ctxmenu">
       <div class="view-head">
-        <div><h2>右键菜单</h2><p class="sub">管理资源管理器右键菜单项（禁用会先备份注册表，可随时恢复）</p></div>
+        <div><p class="sub">管理资源管理器右键菜单项（禁用会先备份注册表，可随时恢复）</p></div>
         <div class="head-actions"><button class="btn ghost small" id="btnCtxRefresh">刷新</button>
           <button class="btn ghost small" id="btnCtxRecheck">立即复查</button>
           <label class="hint" style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" id="chkCtxWatch" />每5分钟复查</label><button class="btn ghost small" id="btnCtxRestore">全部恢复</button></div>
@@ -692,6 +692,11 @@
               <button class="btn ghost small" id="btnCapReload">刷新</button>
               <input id="capUrl" class="inp" placeholder="地址栏：输入网址回车即可打开并自动抓包（页面内点链接也会自动同步）" />
               <button class="btn small" id="btnCapOpen">打开并抓包</button>
+            </div>
+            <div class="share-test-form" style="padding:8px 12px">
+              <input id="capFilter" class="inp" placeholder="按网址 / 方法 / 状态筛选" />
+              <button class="btn ghost small" id="btnCapClear">清空</button>
+              <span class="hint" id="capFilterInfo">—</span>
             </div>
             <div class="sys-table" id="capReqTable">
               <div class="sys-thead cap"><span>方法</span><span>URL</span><span>状态</span><span>类型</span><span>大小</span></div>
@@ -901,7 +906,7 @@
             <div class="set-group">
               <div class="set-group-title">关于</div>
               <div class="about-grid">
-                <div class="about-item"><span>版本</span><b id="aboutVer">2.4.42</b></div>
+                <div class="about-item"><span>版本</span><b id="aboutVer">2.4.45</b></div>
                 <div class="about-item"><span>构建时间</span><b id="aboutBuild">—</b></div>
                 <div class="about-item"><span>核心</span><b>Native C++ (Win32)</b></div>
                 <div class="about-item"><span>后端</span><b id="aboutCore">检测中…</b></div>
