@@ -893,8 +893,8 @@ document.addEventListener('DOMContentLoaded', boot);
 // 按钮命中 HTCAPTION，点击被当成"拖动窗口"而失效。这里改成主进程跟随光标移窗，
 // 交互（点击 / 输入 / 下拉 / 滚动 / hover）完全不受影响。
 function initWindowDrag() {
-  return; // 已改用 CSS -webkit-app-region，避免与原生拖动叠加
   const NO_DRAG = [
+    '::-webkit-scrollbar', 'canvas', '.scrollbar',
     'button', 'input', 'select', 'textarea', 'option', 'a', 'label',
     '.switch', '.check-all', '.chip', '.sys-tab', '.sys-thead span.sortable', '.col-resizer'
   ].join(',');
@@ -903,7 +903,8 @@ function initWindowDrag() {
   const start = (e) => {
     if (e.button !== 0 || dragging) return;
     const t = e.target;
-    // 任意位置都能拖动（含按钮/输入框/下拉/开关/表头/列宽手柄）
+    if (t && t.closest && t.closest(NO_DRAG)) return;
+    if (t && t.closest && t.closest('.sys-scroll, .scroll-area, .list-scroll, .card-body')) return;
     dragging = true;
     window.api.startDrag();
   };
@@ -914,6 +915,9 @@ function initWindowDrag() {
   };
 
   document.addEventListener('mousedown', start, true);
+  document.addEventListener('mousemove', (e) => { if (dragging && e.buttons === 0) end(); }, true);
+  window.addEventListener('mouseup', end, true);
+  window.addEventListener('pointerup', end, true);
   document.addEventListener('mouseup', end, true);
   window.addEventListener('blur', end);
   document.addEventListener('visibilitychange', () => { if (document.hidden) end(); });

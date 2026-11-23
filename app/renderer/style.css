@@ -861,12 +861,3 @@ body.col-resizing * { cursor: col-resize !important; }
 label.inline { display: flex; align-items: center; gap: 4px; }
 
 .sys-thead.ctx, .sys-row.ctx { grid-template-columns: minmax(180px,1.4fr) 90px minmax(220px,2fr) 80px 150px; }
-
-
-/* 空白区域也能拖动：内容区整体 drag，交互控件 no-drag */
-.view, .topbar, .rail { -webkit-app-region: drag; }
-.view button, .view input, .view select, .view textarea, .view a, .view label,
-.view .switch, .view .check-all, .view .chip, .view .sys-tab, .view .sys-row,
-.view .sys-thead, .view .col-resizer, .view .nav-item, .view .share-tab,
-.view canvas, .view .big-row, .view .tree-node, .view .card-actions,
-.view .ring, .view .row, .view .item { -webkit-app-region: no-drag; }

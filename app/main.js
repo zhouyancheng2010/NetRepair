@@ -81,7 +81,7 @@ function createWindow() {
   const savedW = sameVersion && Number.isInteger(saved.width) ? saved.width : 0;
   const savedH = sameVersion && Number.isInteger(saved.height) ? saved.height : 0;
   const width = Math.min(savedW >= 1050 ? savedW : 1120, maxW);
-  const height = Math.min(savedH >= 700 ? savedH : 750, maxH);
+  const height = Math.min(savedH >= 730 ? savedH : 780, maxH);
 
   let x = Number.isInteger(saved.x) ? saved.x : Math.round(area.x + (area.width - width) / 2);
   let y = Number.isInteger(saved.y) ? saved.y : Math.round(area.y + (area.height - height) / 2);
