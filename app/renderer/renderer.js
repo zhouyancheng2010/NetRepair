@@ -903,10 +903,6 @@ function initWindowDrag() {
     if (e.button !== 0 || dragging) return;
     const t = e.target;
     if (t && t.closest && t.closest(NO_DRAG)) return;
-    // 只有空白背景（body/html）或顶栏可拖动；任何 DIV 区域都不拖，避免误拖窗口
-    const onBg = (t === document.body || t === document.documentElement);
-    const onBar = !!(t && t.closest && t.closest('.topbar'));
-    if (!onBg && !onBar) return;
     dragging = true;
     window.api.startDrag();
   };

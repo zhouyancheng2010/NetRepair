@@ -78,8 +78,8 @@ function createWindow() {
   // 旧版本存的 960x640 会让界面显得局促，低于下限时直接用新的默认尺寸
   const savedW = Number.isInteger(saved.width) ? saved.width : 0;
   const savedH = Number.isInteger(saved.height) ? saved.height : 0;
-  const width = Math.min(savedW >= 1120 ? savedW : 1280, maxW);
-  const height = Math.min(savedH >= 760 ? savedH : 840, maxH);
+  const width = Math.min(savedW >= 1050 ? savedW : 1120, maxW);
+  const height = Math.min(savedH >= 740 ? savedH : 800, maxH);
 
   let x = Number.isInteger(saved.x) ? saved.x : Math.round(area.x + (area.width - width) / 2);
   let y = Number.isInteger(saved.y) ? saved.y : Math.round(area.y + (area.height - height) / 2);
@@ -92,8 +92,8 @@ function createWindow() {
     height,
     x,
     y,
-    minWidth: 1080,
-    minHeight: 760,
+    minWidth: 1040,
+    minHeight: 720,
     backgroundColor: '#f7fafd',
     title: '安全卫士',
     icon: path.join(__dirname, 'icon.ico'),
