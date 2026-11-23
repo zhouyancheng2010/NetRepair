@@ -78,8 +78,8 @@ function createWindow() {
   // 旧版本存的 960x640 会让界面显得局促，低于下限时直接用新的默认尺寸
   const savedW = Number.isInteger(saved.width) ? saved.width : 0;
   const savedH = Number.isInteger(saved.height) ? saved.height : 0;
-  const width = Math.min(savedW >= 1000 ? savedW : 1120, maxW);
-  const height = Math.min(savedH >= 680 ? savedH : 720, maxH);
+  const width = Math.min(savedW >= 1120 ? savedW : 1280, maxW);
+  const height = Math.min(savedH >= 760 ? savedH : 840, maxH);
 
   let x = Number.isInteger(saved.x) ? saved.x : Math.round(area.x + (area.width - width) / 2);
   let y = Number.isInteger(saved.y) ? saved.y : Math.round(area.y + (area.height - height) / 2);
@@ -92,8 +92,8 @@ function createWindow() {
     height,
     x,
     y,
-    minWidth: 980,
-    minHeight: 700,
+    minWidth: 1080,
+    minHeight: 760,
     backgroundColor: '#f7fafd',
     title: '安全卫士',
     icon: path.join(__dirname, 'icon.ico'),
@@ -1425,6 +1425,21 @@ ipcMain.handle('ctxEnable', async (event, req) => {
 });
 
 ipcMain.handle('ctxRestoreAll', async () => runPSJson('ctxmenu.ps1', ['-Mode', 'restore'], false));
+
+ipcMain.handle('ctxLock', async (event, req) => {
+  const clsid = String((req || {}).clsid || '').trim();
+  const label = String((req || {}).name || clsid);
+  if (!clsid) return { ok: false, error: '缺少 CLSID' };
+  return runPSJson('ctxmenu.ps1', ['-Mode', 'lock', '-Clsid', clsid, '-Label', label], true);
+});
+
+ipcMain.handle('ctxUnlock', async (event, req) => {
+  const clsid = String((req || {}).clsid || '').trim();
+  if (!clsid) return { ok: false, error: '缺少 CLSID' };
+  return runPSJson('ctxmenu.ps1', ['-Mode', 'unlock', '-Clsid', clsid], true);
+});
+
+ipcMain.handle('ctxRecheck', async () => runPSJson('ctxmenu.ps1', ['-Mode', 'recheck'], false));
 
 ipcMain.handle('startupStatus', async () => runPSJson('startup.ps1', ['-Mode', 'status'], false));
 

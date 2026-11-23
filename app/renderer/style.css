@@ -35,11 +35,11 @@ body {
 
 /* ---------- 左侧栏 ---------- */
 .rail {
-  width: 170px;
+  width: 188px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  padding: 40px 10px 10px;
+  padding: 44px 12px 12px;
   min-height: 0;
   border-right: 1px solid var(--stroke);
   background: rgba(255, 255, 255, 0.72);
@@ -62,7 +62,7 @@ body {
 .rail-title b { font-size: 14px; letter-spacing: .4px; color: #14243a; }
 .rail-title span { font-size: 9.5px; letter-spacing: 1.6px; color: var(--text-faint); text-transform: uppercase; }
 
-.rail-nav { display: flex; flex-direction: column; gap: 6px; margin: auto 0; padding: 4px 0; }
+.rail-nav { display: flex; flex-direction: column; gap: 7px; margin: auto 0; padding: 6px 0; }
 
 .nav-item {
   display: flex;

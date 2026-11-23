@@ -1,10 +1,12 @@
 ﻿param(
-  [ValidateSet('scan', 'disable', 'enable', 'restore', 'backups')]
+  [ValidateSet('scan', 'disable', 'enable', 'restore', 'backups', 'lock', 'unlock', 'recheck')]
   [string]$Mode = 'scan',
   [string]$Root = '',
   [string]$Base = '',
   [string]$Name = '',
-  [string]$Out = ''
+  [string]$Out = '',
+  [string]$Clsid = '',
+  [string]$Label = ''
 )
 $ErrorActionPreference = 'Stop'
 
@@ -131,6 +133,33 @@ switch ($Mode) {
     }
     Save-Backups @()
     Emit @{ ok = $true; restored = $n }
+  }
+
+  'lock' {
+    if (-not $Clsid) { throw '缺少 Clsid' }
+    $key = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked'
+    $null = New-Item -Path "Registry::$key" -Force -ErrorAction SilentlyContinue
+    & reg add $key /v $Clsid /t REG_SZ /d $Label /f | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw '写入 Blocked 失败（需要管理员权限）' }
+    Emit @{ ok = $true; clsid = $Clsid }
+  }
+
+  'unlock' {
+    if (-not $Clsid) { throw '缺少 Clsid' }
+    $key = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked'
+    & reg delete $key /v $Clsid /f | Out-Null
+    Emit @{ ok = $true; clsid = $Clsid }
+  }
+
+  'recheck' {
+    $list = @(Get-Backups)
+    $back = 0
+    foreach ($b in $list) {
+      $p = [string]$b.path
+      $reg = 'Registry::' + ($p -replace '^(HKCU|HKLM)\\', '$1\')
+      if (Test-Path -LiteralPath $reg) { $back++ }
+    }
+    Emit @{ ok = $true; back = $back; tracked = $list.Count }
   }
 
   'backups' {

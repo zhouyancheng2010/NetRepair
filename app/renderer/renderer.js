@@ -40,7 +40,7 @@ function switchView(name) {
   state.view = name;
   document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.view === name));
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
-  const titles = { network: '网络修复', nm: '网络管理', clean: '垃圾清理', big: '大文件', bsod: '蓝屏修复', audit: '安全检查', sys: '系统', share: '共享', users: '用户', cred: '凭据', settings: '设置' };
+  const titles = { network: '网络修复', nm: '网络管理', clean: '垃圾清理', big: '大文件', bsod: '蓝屏修复', audit: '安全检查', sys: '系统', share: '共享', users: '用户', ctxmenu: '右键菜单', cred: '凭据', settings: '设置' };
   $('pageTitle').textContent = titles[name] || '';
 
   if (name === 'clean' && !state.clean && !state.cleanBusy) loadClean();
@@ -51,6 +51,7 @@ function switchView(name) {
   if (name === 'audit') loadAudit();
   if (name === 'sys') initSysView();
   if (name === 'share') initShareView();
+  if (name === 'ctxmenu') loadCtxMenu();
   if (name === 'users') initUsersView();
   if (name === 'cred') initCredView();
   if (name === 'snapshot') initSnapshotView();
@@ -902,6 +903,10 @@ function initWindowDrag() {
     if (e.button !== 0 || dragging) return;
     const t = e.target;
     if (t && t.closest && t.closest(NO_DRAG)) return;
+    // 只有空白背景（body/html）或顶栏可拖动；任何 DIV 区域都不拖，避免误拖窗口
+    const onBg = (t === document.body || t === document.documentElement);
+    const onBar = !!(t && t.closest && t.closest('.topbar'));
+    if (!onBg && !onBar) return;
     dragging = true;
     window.api.startDrag();
   };
@@ -3522,7 +3527,17 @@ async function autoTryCrypt() {
 }
 
 
-async function loadCtxMenu() {
+let ctxTimer = null;
+
+async function ctxRecheck(silent) {
+  const r = await window.api.ctxRecheck();
+  if (!r || !r.ok) { if (!silent) toast('复查失败：' + ((r && r.error) || ''), 'err'); return; }
+  if (r.back) toast('发现 ' + r.back + ' 项被程序重新写回，可再次禁用或锁定', 'err');
+  else if (!silent) toast('复查完成：没有被写回的项', 'ok');
+  loadCtxMenu(true);
+}
+
+async function loadCtxMenu(keepScroll) {
   const box = $('ctxRows'); box.innerHTML = '<div class="loading">正在读取注册表…</div>';
   const r = await window.api.ctxScan();
   if (!r || !r.ok) { box.innerHTML = '<div class="empty-tip">读取失败：' + ((r && r.error) || '') + '</div>'; return; }
@@ -3546,6 +3561,16 @@ async function loadCtxMenu() {
       loadCtxMenu();
     });
     act.appendChild(b);
+    if (it.type === 'shell扩展' && it.clsid) {
+      const lk = document.createElement('button'); lk.className = 'btn ghost tiny'; lk.textContent = '锁定';
+      lk.title = '把 CLSID 加入 Shell Extensions\Blocked（需管理员），程序重写也会被系统拦住';
+      lk.addEventListener('click', async () => {
+        if (!window.confirm('锁定该扩展？\n\n将把 CLSID 写入 HKLM\\...\\Shell Extensions\\Blocked（需要管理员权限）。')) return;
+        const res = await window.api.ctxLock({ clsid: it.clsid, name: it.display || it.name });
+        toast(res && res.ok ? '已锁定' : ('锁定失败：' + ((res && res.error) || '')), res && res.ok ? 'ok' : 'err');
+      });
+      act.appendChild(lk);
+    }
     row.appendChild(act);
     box.appendChild(row);
   });
