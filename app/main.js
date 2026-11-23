@@ -1181,6 +1181,26 @@ ipcMain.handle('cap-open-devtools', async (event, req) => {
 
 ipcMain.handle('cap-bookmarks-get', async () => capBookmarks());
 
+ipcMain.handle('cap-bookmarks-set', async (event, list) => {
+  const clean = (Array.isArray(list) ? list : [])
+    .filter((b) => b && b.url)
+    .map((b) => ({ title: String(b.title || b.url).slice(0, 40), url: String(b.url) }))
+    .slice(0, 60);
+  try { writeSettings({ capBookmarks: clean }); } catch (e) {}
+  return clean;
+});
+
+ipcMain.handle('cap-inspect', async (event, req) => {
+  const id = Number((req || {}).id || 0);
+  const wc = id ? webContents.fromId(id) : null;
+  if (!wc) return { ok: false };
+  try {
+    wc.openDevTools({ mode: 'detach' });
+    setTimeout(() => { try { wc.inspectElement(Number(req.x) || 0, Number(req.y) || 0); } catch (e) {} }, 500);
+    return { ok: true };
+  } catch (e) { return { ok: false, msg: e.message }; }
+});
+
 ipcMain.handle('cap-bookmarks-add', async (event, req) => {
   const url = String((req || {}).url || '').trim();
   if (!url) return capBookmarks().list;
@@ -1189,6 +1209,53 @@ ipcMain.handle('cap-bookmarks-add', async (event, req) => {
   list.push({ title, url });
   try { writeSettings({ capBookmarks: list }); } catch (e) {}
   return list;
+});
+
+const capDownloads = new Map();
+let capDlSeq = 0;
+
+function capDownloadSend(payload) {
+  try { if (capWin && !capWin.isDestroyed()) capWin.webContents.send('cap-download', payload); } catch (e) {}
+}
+
+function capHookDownloads() {
+  if (!capWin || capWin.isDestroyed()) return;
+  const ses = capWin.webContents.session;
+  if (ses.__capDlHooked) return;
+  ses.__capDlHooked = true;
+  ses.on('will-download', (e, item) => {
+    const id = 'd' + (++capDlSeq);
+    capDownloads.set(id, item);
+    const push = (state) => capDownloadSend({
+      id, state,
+      filename: item.getFilename(),
+      url: item.getURL(),
+      received: item.getReceivedBytes(),
+      total: item.getTotalBytes(),
+      path: item.getSavePath()
+    });
+    item.on('updated', () => push(item.isPaused() ? 'paused' : 'progress'));
+    item.on('done', (ev, st) => {
+      push(st === 'completed' ? 'done' : st);
+      setTimeout(() => { capDownloads.delete(id); }, 60000);
+    });
+    push('started');
+  });
+}
+
+ipcMain.handle('cap-download-action', async (event, req) => {
+  const id = String((req || {}).id || '');
+  const act = String((req || {}).act || '');
+  const item = capDownloads.get(id);
+  if (!item) return { ok: false, msg: '下载项已结束' };
+  try {
+    if (act === 'cancel') item.cancel();
+    else if (act === 'pause') item.pause();
+    else if (act === 'resume') item.resume();
+    else if (act === 'open') shell.openPath(item.getSavePath());
+    else if (act === 'folder') shell.showItemInFolder(item.getSavePath());
+    return { ok: true };
+  } catch (e) { return { ok: false, msg: e.message }; }
 });
 
 function capProbeSource() {
@@ -1286,6 +1353,7 @@ async function capOpenInternal(url, useProbe) {
     }
   });
   capWin.setMenuBarVisibility(false);
+  capHookDownloads();
   capPendingInit = { url, probe: capProbeOn };
   capWin.loadFile(path.join(__dirname, 'cap', 'shell.html'));
   capWin.on('closed', () => { capWin = null; capSend({ kind: 'closed' }); });

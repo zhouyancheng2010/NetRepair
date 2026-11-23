@@ -9,6 +9,10 @@ contextBridge.exposeInMainWorld('capShell', {
   getFavicons: () => ipcRenderer.invoke('cap-favicons-get'),
   setFavicon: (host, url) => ipcRenderer.invoke('cap-favicon-set', { host, url }),
   openDevtools: (id) => ipcRenderer.invoke('cap-open-devtools', { id }),
+  inspect: (id, x, y) => ipcRenderer.invoke('cap-inspect', { id, x, y }),
+  setBookmarks: (list) => ipcRenderer.invoke('cap-bookmarks-set', list),
+  onDownload: (cb) => ipcRenderer.on('cap-download', (e, d) => cb(d)),
+  downloadAction: (id, act) => ipcRenderer.invoke('cap-download-action', { id, act }),
   addBookmark: (url, title) => ipcRenderer.invoke('cap-bookmarks-add', { url, title }),
   log: (m) => ipcRenderer.send('cap-log', m)
 });

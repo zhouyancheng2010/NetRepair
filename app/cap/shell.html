@@ -60,6 +60,7 @@
       <button data-act="devtools"><span>开发者工具</span></button>
       <button data-act="copy"><span>复制当前网址</span></button>
       <button data-act="bookmark"><span>加入书签栏</span></button>
+      <button data-act="manage"><span>管理书签</span></button>
       <button data-act="close"><span>关闭当前标签</span></button>
     </div>
   </div>
@@ -67,6 +68,24 @@
   <div class="bookmarks" id="bookmarks"></div>
 
   <div class="views" id="views"></div>
+
+  <div class="ctx" id="ctx" hidden></div>
+
+  <div class="dlbar" id="dlBar" hidden>
+    <div class="dl-title">下载内容</div>
+    <div class="dl-list" id="dlList"></div>
+  </div>
+
+  <div class="modal" id="bmModal" hidden>
+    <div class="card">
+      <div class="hd"><span>管理书签</span><button class="x" id="bmClose">×</button></div>
+      <div class="bm-rows" id="bmRows"></div>
+      <div class="ft">
+        <button class="btn ghost" id="bmAdd">添加</button>
+        <button class="btn" id="bmSave">保存</button>
+      </div>
+    </div>
+  </div>
 
   <script src="shell.js"></script>
 </body>

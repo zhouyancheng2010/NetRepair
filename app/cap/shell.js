@@ -149,10 +149,77 @@
     });
 
     wv.addEventListener('new-window', (e) => { e.preventDefault(); newTab(e.url); });
+    wv.addEventListener('context-menu', (e) => {
+      const p = e.params || {};
+      const off = $('views').getBoundingClientRect();
+      const items = [];
+      if (p.linkURL) {
+        items.push({ label: '在新标签页中打开链接', run: () => newTab(p.linkURL) });
+        items.push({ label: '复制链接地址', run: () => navigator.clipboard.writeText(p.linkURL) });
+        items.push({ sep: true });
+      }
+      if (p.srcURL) {
+        items.push({ label: '复制图片地址', run: () => navigator.clipboard.writeText(p.srcURL) });
+        items.push({ sep: true });
+      }
+      if (p.selectionText) {
+        items.push({ label: '复制', run: () => navigator.clipboard.writeText(p.selectionText) });
+        items.push({ sep: true });
+      }
+      items.push({ label: '刷新', run: () => wv.reload() });
+      items.push({ label: '检查元素', run: () => window.capShell.inspect(wv.getWebContentsId(), p.x || 0, p.y || 0) });
+      showCtx(items, (p.x || 0) + off.left + 2, (p.y || 0) + off.top + 2);
+    });
 
     wv.setAttribute('src', url || home);
     if (activateNow) activate(id);
     return t;
+  }
+
+  function showCtx(items, x, y) {
+    const box = $('ctx');
+    box.innerHTML = '';
+    items.forEach(it => {
+      if (it.sep) { const s = document.createElement('div'); s.className = 'sep'; box.appendChild(s); return; }
+      const b = document.createElement('button');
+      b.textContent = it.label;
+      b.addEventListener('click', () => { box.hidden = true; it.run && it.run(); });
+      box.appendChild(b);
+    });
+    box.hidden = false;
+    const w = box.offsetWidth, h = box.offsetHeight;
+    box.style.left = Math.min(x, innerWidth - w - 8) + 'px';
+    box.style.top = Math.min(y, innerHeight - h - 8) + 'px';
+  }
+
+  function closeCtx() { const box = $('ctx'); if (box) box.hidden = true; }
+
+  const dlState = new Map();
+  function renderDownloads() {
+    const bar = $('dlBar'), list = $('dlList');
+    const items = Array.from(dlState.values());
+    if (!items.length) { bar.hidden = true; return; }
+    bar.hidden = false;
+    list.innerHTML = '';
+    items.forEach(d => {
+      const row = document.createElement('div'); row.className = 'dl';
+      const nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = d.filename || d.url; nm.title = d.url; row.appendChild(nm);
+      const pct = d.total ? Math.min(100, Math.round(d.received * 100 / d.total)) : 0;
+      const bar2 = document.createElement('div'); bar2.className = 'bar';
+      const fill = document.createElement('i'); fill.style.width = pct + '%'; bar2.appendChild(fill); row.appendChild(bar2);
+      const st = document.createElement('span'); st.textContent = d.state === 'done' ? '完成' : (d.state === 'started' ? '开始' : (d.state === 'paused' ? '已暂停' : (d.state === 'cancelled' ? '已取消' : pct + '%'))); row.appendChild(st);
+      const act = document.createElement('div'); act.className = 'act';
+      if (d.state === 'done') {
+        const b1 = document.createElement('button'); b1.textContent = '打开'; b1.addEventListener('click', () => window.capShell.downloadAction(d.id, 'open')); act.appendChild(b1);
+        const b2 = document.createElement('button'); b2.textContent = '所在文件夹'; b2.addEventListener('click', () => window.capShell.downloadAction(d.id, 'folder')); act.appendChild(b2);
+      } else {
+        const b = document.createElement('button'); b.textContent = d.state === 'paused' ? '继续' : '取消';
+        b.addEventListener('click', () => window.capShell.downloadAction(d.id, d.state === 'paused' ? 'resume' : 'cancel'));
+        act.appendChild(b);
+      }
+      row.appendChild(act);
+      list.appendChild(row);
+    });
   }
 
   function renderBookmarks(list) {
@@ -169,6 +236,23 @@
       });
       box.appendChild(el);
     });
+  }
+
+  function openBookmarkManager() {
+    const modal = $('bmModal'); modal.hidden = false;
+    const rows = $('bmRows'); rows.innerHTML = '';
+    const cur = (window.__bmCache || []).slice();
+    const addRow = (b) => {
+      const row = document.createElement('div'); row.className = 'bm-row';
+      const t = document.createElement('input'); t.className = 't'; t.value = b.title || ''; t.placeholder = '名称';
+      const u = document.createElement('input'); u.className = 'u'; u.value = b.url || ''; u.placeholder = 'https://…';
+      const del = document.createElement('button'); del.className = 'del'; del.textContent = '删除';
+      del.addEventListener('click', () => { row.remove(); });
+      row.appendChild(t); row.appendChild(u); row.appendChild(del);
+      rows.appendChild(row);
+    };
+    cur.forEach(addRow);
+    window.__bmAddRow = addRow;
   }
 
   function bind() {
@@ -213,7 +297,8 @@
         if (r && !r.ok) alert('无法打开开发者工具：' + (r.msg || ''));
       }
       if (act === 'copy') { try { await navigator.clipboard.writeText(t.wv.getURL()); } catch (err) {} }
-      if (act === 'bookmark') { const list = await window.capShell.addBookmark(t.wv.getURL(), t.title); renderBookmarks(list); }
+      if (act === 'bookmark') { const list = await window.capShell.addBookmark(t.wv.getURL(), t.title); window.__bmCache = list; renderBookmarks(list); }
+      if (act === 'manage') { window.__bmCache = await window.capShell.getBookmarks().then(x => x.list || []); openBookmarkManager(); }
       if (act === 'close') closeTab(t.id);
       $('menuBox').hidden = true;
     });
@@ -243,6 +328,7 @@
       try {
         const cfg = await window.capShell.getBookmarks();
         if (cfg && cfg.home) home = cfg.home;
+        window.__bmCache = (cfg && cfg.list) || [];
         renderBookmarks(cfg && cfg.list);
       } catch (e) {}
       renderTabs();
