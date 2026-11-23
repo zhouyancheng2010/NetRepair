@@ -1277,8 +1277,12 @@ function capCmd(cmd, extra) {
 }
 
 // 给每个标签页的 webContents 挂 CDP 抓包 + 注入探针
+const capAttachedTabs = new Set();
+
 function capAttach(tabWc) {
   if (!tabWc) return;
+  if (capAttachedTabs.has(tabWc.id)) return;
+  capAttachedTabs.add(tabWc.id);
   const dbg = tabWc.debugger;
   try { if (!dbg.isAttached()) dbg.attach('1.3'); }
   catch (e) { logLine('ERROR', 'cap attach failed: ' + e.message); return; }
@@ -1325,6 +1329,7 @@ function capAttach(tabWc) {
       logLine('INFO', 'cap attached tab=' + tabId + ' probe=' + capProbeOn);
     } catch (e) { logLine('ERROR', 'cap enable failed: ' + e.message); }
   })();
+  tabWc.once('destroyed', () => capAttachedTabs.delete(tabWc.id));
   try {
     tabWc.setWindowOpenHandler(({ url }) => { capCmd('newtab', { url }); return { action: 'deny' }; });
   } catch (e) {}

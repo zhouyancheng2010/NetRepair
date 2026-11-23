@@ -109,6 +109,8 @@
     renderTabs();
 
     wv.addEventListener('dom-ready', () => {
+      if (t.registered) return;
+      t.registered = true;
       try { window.capShell.tabCreated(wv.getWebContentsId(), wv.getURL()); } catch (e) {}
     });
     const sync = () => {
