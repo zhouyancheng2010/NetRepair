@@ -859,3 +859,5 @@ body.col-resizing * { cursor: col-resize !important; }
 .crypt-add { display: flex; gap: 6px; flex-wrap: wrap; }
 .crypt-output { margin: 0; padding: 10px; background: #f5f9fe; border: 1px solid var(--stroke); border-radius: 8px; min-height: 70px; max-height: 220px; overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
 label.inline { display: flex; align-items: center; gap: 4px; }
+
+.sys-thead.ctx, .sys-row.ctx { grid-template-columns: minmax(180px,1.4fr) 90px minmax(220px,2fr) 80px 150px; }

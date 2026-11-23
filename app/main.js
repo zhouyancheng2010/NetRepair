@@ -1406,6 +1406,26 @@ ipcMain.handle('printerAction', async (event, req) => {
   return r;
 });
 
+ipcMain.handle('ctxScan', async () => runPSJson('ctxmenu.ps1', ['-Mode', 'scan'], false));
+
+ipcMain.handle('ctxDisable', async (event, req) => {
+  const path = String((req || {}).path || '');
+  if (!path) return { ok: false, error: '缺少路径' };
+  const parts = path.split('\\');
+  const root = parts[0];
+  const name = parts[parts.length - 1];
+  const base = parts.slice(2, -1).join('\\');
+  return runPSJson('ctxmenu.ps1', ['-Mode', 'disable', '-Root', root, '-Base', base, '-Name', name], false);
+});
+
+ipcMain.handle('ctxEnable', async (event, req) => {
+  const path = String((req || {}).path || '');
+  if (!path) return { ok: false, error: '缺少路径' };
+  return runPSJson('ctxmenu.ps1', ['-Mode', 'enable', '-Root', path], false);
+});
+
+ipcMain.handle('ctxRestoreAll', async () => runPSJson('ctxmenu.ps1', ['-Mode', 'restore'], false));
+
 ipcMain.handle('startupStatus', async () => runPSJson('startup.ps1', ['-Mode', 'status'], false));
 
 ipcMain.handle('startupAction', async (event, req) => {

@@ -1,4 +1,5 @@
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: #fff; font-family: "Segoe UI", "Microsoft YaHei", sans-serif; color: #202124; }
 body { display: flex; flex-direction: column; }
 button:focus, input:focus { outline: none; }

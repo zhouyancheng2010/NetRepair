@@ -714,6 +714,13 @@ function bindEvents() {
   $('btnCapHar').addEventListener('click', exportHar);
   $('btnCapDetailClose').addEventListener('click', () => { $('capDetail').hidden = true; });
   document.querySelectorAll('#view-cap .share-tab').forEach(b => b.addEventListener('click', () => switchCapTab(b.dataset.ctab)));
+  $('capFilter').addEventListener('input', () => { capState.filter = $('capFilter').value.trim().toLowerCase(); renderCap(); });
+  $('btnCapClear').addEventListener('click', () => {
+    capState.entries = []; capState.probes = []; capState.selected = null;
+    document.getElementById('capDetail').hidden = true;
+    renderCap();
+    toast('已清空抓包记录', 'ok');
+  });
   $('probeFilterQ').addEventListener('input', () => { capState.probeFilter.q = $('probeFilterQ').value.trim().toLowerCase(); if (capState.tab === 'probe') renderCapProbes(); });
   $('probeFilterType').addEventListener('change', () => { capState.probeFilter.type = $('probeFilterType').value; if (capState.tab === 'probe') renderCapProbes(); });
   $('btnProbeApplyLatest').addEventListener('click', () => {
@@ -2745,7 +2752,7 @@ async function setDefaultPrinter(name) {
 
 
 /* ---------------- 抓包 / 加密探针 ---------------- */
-const capState = { entries: [], probes: [], tab: 'req', selected: null, probeOn: true, probeFilter: { q: '', type: 'all' } };
+const capState = { entries: [], probes: [], tab: 'req', selected: null, probeOn: true, probeFilter: { q: '', type: 'all' }, filter: '' };
 
 function initCapView() { renderCap(); }
 
@@ -2762,7 +2769,10 @@ function renderCap() {
   $('capProbeTable').hidden = capState.tab !== 'probe';
   $('capCount').textContent = capState.entries.length;
   $('probeCount').textContent = capState.probes.length;
-  if (capState.tab === 'req') renderCapEntries(); else renderCapProbes();
+  const f = capState.filter || '';
+  const list = f ? capState.entries.filter(e => ((e.url || '') + ' ' + (e.method || '') + ' ' + (e.status || '')).toLowerCase().includes(f)) : capState.entries;
+  if ($('capFilterInfo')) $('capFilterInfo').textContent = f ? ('显示 ' + list.length + ' / ' + capState.entries.length + ' 条') : ('共 ' + capState.entries.length + ' 条');
+  if (capState.tab === 'req') renderCapEntries(list); else renderCapProbes();
 }
 
 async function navigateCapture() {
@@ -2810,11 +2820,11 @@ function onCapEvent(ev) {
   if (document.getElementById('view-cap').classList.contains('active')) renderCap();
 }
 
-function renderCapEntries() {
+function renderCapEntries(list) {
   const box = $('capRows'); box.innerHTML = '';
   if (!capState.entries.length) { box.innerHTML = '<div class="empty-tip">打开地址后，这里会实时出现请求</div>'; return; }
   const frag = document.createDocumentFragment();
-  capState.entries.slice(-500).forEach(e => {
+  (list || capState.entries).slice(-500).forEach(e => {
     const row = document.createElement('div');
     row.className = 'sys-row cap' + (capState.selected === e.id ? ' sel' : '');
     const m = document.createElement('div'); m.className = 'cell'; m.textContent = e.method; row.appendChild(m);
@@ -3509,4 +3519,34 @@ async function autoTryCrypt() {
   }];
   renderCrypt();
   toast('已用最佳候选生成步骤，可点「运行」复核', 'ok');
+}
+
+
+async function loadCtxMenu() {
+  const box = $('ctxRows'); box.innerHTML = '<div class="loading">正在读取注册表…</div>';
+  const r = await window.api.ctxScan();
+  if (!r || !r.ok) { box.innerHTML = '<div class="empty-tip">读取失败：' + ((r && r.error) || '') + '</div>'; return; }
+  const items = r.items || [];
+  box.innerHTML = '';
+  if (!items.length) { box.innerHTML = '<div class="empty-tip">没有找到右键菜单项</div>'; return; }
+  items.forEach(it => {
+    const row = document.createElement('div'); row.className = 'sys-row ctx';
+    const name = document.createElement('div'); name.className = 'cell name'; name.textContent = it.display || it.name; name.title = it.path; row.appendChild(name);
+    const type = document.createElement('div'); type.className = 'cell muted'; type.textContent = it.type; row.appendChild(type);
+    const loc = document.createElement('div'); loc.className = 'cell muted'; loc.textContent = it.root + ' · ' + it.base; loc.title = it.path; row.appendChild(loc);
+    const st = document.createElement('div'); st.className = 'cell'; st.innerHTML = it.disabled ? '<span class="pill off">已备份</span>' : '<span class="pill on">启用中</span>'; row.appendChild(st);
+    const act = document.createElement('div'); act.className = 'cell act';
+    const b = document.createElement('button'); b.className = 'btn ghost tiny';
+    b.textContent = '禁用';
+    b.title = '导出注册表备份后删除该项';
+    b.addEventListener('click', async () => {
+      if (!window.confirm('禁用「' + (it.display || it.name) + '」？\n\n会先导出注册表备份，可随时恢复。')) return;
+      const res = await window.api.ctxDisable({ path: it.path });
+      toast(res && res.ok ? '已禁用并备份' : ('失败：' + ((res && res.error) || '')), res && res.ok ? 'ok' : 'err');
+      loadCtxMenu();
+    });
+    act.appendChild(b);
+    row.appendChild(act);
+    box.appendChild(row);
+  });
 }

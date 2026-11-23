@@ -264,7 +264,6 @@
       if (stop && !stop.hidden) { try { t.wv.stop(); } catch (e) {} setLoading(false); }
       else t.wv.reload();
     });
-    $('home').addEventListener('click', () => { const t = activeTab(); if (t) t.wv.loadURL(home); else newTab(home); });
     $('newTab').addEventListener('click', () => newTab(home));
 
     $('addr').addEventListener('keydown', (e) => {
