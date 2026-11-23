@@ -1129,11 +1129,10 @@ function capSend(payload) {
   try { if (win && !win.isDestroyed()) win.webContents.send('cap-event', payload); } catch (e) {}
 }
 
-ipcMain.handle('capOpen', async (event, opts) => {
-  const o = opts || {};
-  const url = String(o.url || '').trim();
-  if (!/^https?:\/\//i.test(url)) return { ok: false, msg: '请输入 http(s) 地址' };
-  const useProbe = !!o.probe;
+async function capOpenInternal(url, useProbe) {
+  url = String(url || '').trim();
+  if (!url) url = 'about:blank';
+  if (!/^(https?:|about:)/i.test(url)) return { ok: false, msg: '请输入 http(s) 地址' };
   if (capWin && !capWin.isDestroyed()) { try { capWin.destroy(); } catch (e) {} capWin = null; }
   capBodies.clear();
   capWin = new BrowserWindow({
@@ -1155,7 +1154,7 @@ ipcMain.handle('capOpen', async (event, opts) => {
   };
   const dbg = capWin.webContents.debugger;
   const deferredAttach = true;  // 加载完成后再附加，避免 target closed
-  if ((o.mode || '') === 'plain') { capWin.loadURL(url); return { ok: true, plain: true, id: capWin.id }; }
+  if ((global.__capPlainMode || false) === true) { capWin.loadURL(url); return { ok: true, plain: true, id: capWin.id }; }
   dbg.on('message', async (evt, method, params) => {
     if (method === 'Network.requestWillBeSent') {
       const r = params.request || {};
@@ -1171,6 +1170,9 @@ ipcMain.handle('capOpen', async (event, opts) => {
         capBodies.set(params.requestId, text.slice(0, 200 * 1024));
         capSend({ kind: 'body', id: params.requestId, body: text.slice(0, 200 * 1024) });
       } catch (e) {}
+    } else if (method === 'Page.frameNavigated') {
+      const f = params.frame || {};
+      if (!f.parentId) capSend({ kind: 'nav', url: f.url || '', title: f.name || '' });
     } else if (method === 'Runtime.consoleAPICalled') {
       const args = params.args || [];
       const first = args[0] && args[0].value;
@@ -1193,7 +1195,27 @@ ipcMain.handle('capOpen', async (event, opts) => {
   capWin.webContents.on('render-process-gone', (e, d) => logLine('ERROR', 'cap render gone: ' + JSON.stringify(d)));
   capWin.webContents.on('did-fail-load', (e, code, desc) => logLine('ERROR', 'cap load fail ' + code + ' ' + desc));
   return { ok: true, probe: useProbe };
+}
+
+ipcMain.handle('capOpen', async (event, opts) => {
+  const o = opts || {};
+  return capOpenInternal(o.url, !!o.probe);
 });
+
+ipcMain.handle('capNavigate', async (event, opts) => {
+  const url = String((opts || {}).url || '').trim();
+  if (!capWin || capWin.isDestroyed()) {
+    if (!url) return { ok: false, msg: '浏览器还没打开' };
+    return capOpenInternal(url, !!(opts || {}).probe);
+  }
+  if (!url) return { ok: true };
+  try { capWin.loadURL(/^https?:\/\//i.test(url) ? url : 'https://' + url); return { ok: true }; }
+  catch (e) { return { ok: false, msg: e.message }; }
+});
+
+ipcMain.handle('capBack', async () => { if (capWin && !capWin.isDestroyed()) capWin.webContents.navigationHistory.goBack(); return { ok: true }; });
+ipcMain.handle('capForward', async () => { if (capWin && !capWin.isDestroyed()) capWin.webContents.navigationHistory.goForward(); return { ok: true }; });
+ipcMain.handle('capReload', async () => { if (capWin && !capWin.isDestroyed()) capWin.webContents.reload(); return { ok: true }; });
 
 ipcMain.handle('capClose', async () => {
   if (capWin && !capWin.isDestroyed()) { try { capWin.destroy(); } catch (e) {} }

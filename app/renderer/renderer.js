@@ -697,6 +697,15 @@ function bindEvents() {
   $('btnPrnRefresh').addEventListener('click', () => { printerState.data = null; loadPrinters(); });
   // 抓包
   $('btnCapOpen').addEventListener('click', openCapture);
+  $('btnCapOpenBrowser').addEventListener('click', async () => {
+    const r = await window.api.capOpen({ url: '', probe: $('capProbeOn').checked });
+    if (r && r.ok) toast('浏览器已打开，输入网址回车即可抓包；页面内点链接会自动同步地址', 'ok');
+    else toast('打开失败：' + ((r && r.msg) || ''), 'err');
+  });
+  $('btnCapBack').addEventListener('click', () => window.api.capBack());
+  $('btnCapForward').addEventListener('click', () => window.api.capForward());
+  $('btnCapReload').addEventListener('click', () => window.api.capReload());
+  $('capUrl').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); navigateCapture(); } });
   $('btnCapClose').addEventListener('click', () => window.api.capClose());
   $('btnCapHar').addEventListener('click', exportHar);
   $('btnCapDetailClose').addEventListener('click', () => { $('capDetail').hidden = true; });
@@ -2326,6 +2335,8 @@ function renderUsers(d) {
     [u.name, u.full || '—'].forEach((v, i) => {
       const c = document.createElement('div'); c.className = 'cell' + (i === 0 ? ' name' : ''); c.textContent = v; row.appendChild(c);
     });
+    const desc = document.createElement('div'); desc.className = 'cell muted';
+    desc.textContent = u.desc || '—'; desc.title = u.desc || ''; row.appendChild(desc);
     const st = document.createElement('div'); st.className = 'cell';
     const dot = document.createElement('span'); dot.className = 'sec-dot ' + (u.enabled ? 'on' : 'off');
     const txt = document.createElement('span'); txt.textContent = u.enabled ? '已启用' : '已禁用'; txt.style.marginLeft = '6px';
@@ -2750,9 +2761,18 @@ function renderCap() {
   if (capState.tab === 'req') renderCapEntries(); else renderCapProbes();
 }
 
+async function navigateCapture() {
+  const url = $('capUrl').value.trim();
+  if (!url) { toast('请输入网址', 'err'); return; }
+  const r = await window.api.capNavigate({ url, probe: $('capProbeOn').checked });
+  if (!r || !r.ok) { toast('打开失败：' + ((r && r.msg) || ''), 'err'); return; }
+  capState.entries = []; capState.probes = [];
+  renderCap();
+}
+
 async function openCapture() {
   const url = $('capUrl').value.trim();
-  if (!/^https?:\/\//i.test(url)) { toast('请输入 http(s) 地址', 'err'); return; }
+  if (url && !/^https?:\/\//i.test(url)) { toast('请输入 http(s) 地址', 'err'); return; }
   if (!window.confirm('抓包会记录该窗口内的请求与页面加密调用。\n\n请确认：这是你拥有或已获书面授权的系统。继续？')) return;
   capState.entries = []; capState.probes = [];
   renderCap();
@@ -2774,6 +2794,12 @@ function onCapEvent(ev) {
   } else if (ev.kind === 'probe') {
     capState.probes.push({ t: ev.t || Date.now(), type: ev.type, data: ev.data || {} });
     if (capState.probes.length > 2000) capState.probes.shift();
+  } else if (ev.kind === 'nav') {
+    const u = String(ev.url || '');
+    if (u && u !== 'about:blank') {
+      $('capUrl').value = u;
+      document.title = '安全卫士 · 抓包 - ' + (ev.title || u);
+    }
   } else if (ev.kind === 'closed') {
     toast('抓包窗口已关闭', 'ok');
   }
