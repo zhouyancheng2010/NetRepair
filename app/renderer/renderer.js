@@ -702,6 +702,10 @@ function bindEvents() {
     if (r && r.ok) toast('浏览器已打开，输入网址回车即可抓包；页面内点链接会自动同步地址', 'ok');
     else toast('打开失败：' + ((r && r.msg) || ''), 'err');
   });
+  $('btnCapHome').addEventListener('click', async () => {
+    const res = await window.api.capNavigate({ url: '' });
+    if (res && res.ok) { capState.entries = []; capState.probes = []; renderCap(); }
+  });
   $('btnCapBack').addEventListener('click', () => window.api.capBack());
   $('btnCapForward').addEventListener('click', () => window.api.capForward());
   $('btnCapReload').addEventListener('click', () => window.api.capReload());

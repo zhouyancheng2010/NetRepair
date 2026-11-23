@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, Tray, Menu, nativeImage, screen, dialog, Notification, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, Tray, Menu, nativeImage, screen, dialog, Notification, clipboard, webContents } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -1117,9 +1117,79 @@ ipcMain.handle('cryptCiphers', async () => {
   };
 });
 
-/* ---------------- 抓包 / 加密探针（内嵌浏览器 + CDP） ---------------- */
+/* ---------------- 抓包 / 加密探针（Chrome 风格外壳 + webview + CDP） ---------------- */
 let capWin = null;
-const capBodies = new Map();
+let capProbeOn = true;
+let capPendingInit = null;
+
+function capHome() {
+  try {
+    const s = readSettings();
+    if (s && s.capHome) return String(s.capHome);
+  } catch (e) {}
+  return 'https://www.hao123.com/';
+}
+
+const DEFAULT_BOOKMARKS = [
+  { title: 'hao123', url: 'https://www.hao123.com/' },
+  { title: '百度', url: 'https://www.baidu.com/' },
+  { title: '必应', url: 'https://cn.bing.com/' },
+  { title: '淘宝', url: 'https://www.taobao.com/' },
+  { title: '京东', url: 'https://www.jd.com/' },
+  { title: '知乎', url: 'https://www.zhihu.com/' },
+  { title: 'GitHub', url: 'https://github.com/' }
+];
+
+function capBookmarks() {
+  let list = null;
+  try { const s = readSettings(); if (Array.isArray(s.capBookmarks)) list = s.capBookmarks; } catch (e) {}
+  return { home: capHome(), list: list || DEFAULT_BOOKMARKS };
+}
+
+function capFaviconFile() {
+  return path.join(app.getPath('userData'), 'favicons.json');
+}
+
+function readFavicons() {
+  try { return JSON.parse(fs.readFileSync(capFaviconFile(), 'utf8')); } catch (e) { return {}; }
+}
+
+function writeFavicons(map) {
+  try { fs.writeFileSync(capFaviconFile(), JSON.stringify(map, null, 2), 'utf8'); } catch (e) {}
+}
+
+ipcMain.handle('cap-favicons-get', async () => readFavicons());
+
+ipcMain.handle('cap-favicon-set', async (event, req) => {
+  const host = String((req || {}).host || '').trim();
+  const url = String((req || {}).url || '').trim();
+  if (!host || !url) return readFavicons();
+  const map = readFavicons();
+  map[host] = url;
+  writeFavicons(map);
+  return map;
+});
+
+ipcMain.handle('cap-open-devtools', async (event, req) => {
+  const id = Number((req || {}).id || 0);
+  if (!id) return { ok: false, msg: '标签页无效' };
+  const wc = webContents.fromId(id);
+  if (!wc) return { ok: false, msg: '标签页已关闭' };
+  try { wc.openDevTools({ mode: 'detach' }); return { ok: true }; }
+  catch (e) { return { ok: false, msg: e.message }; }
+});
+
+ipcMain.handle('cap-bookmarks-get', async () => capBookmarks());
+
+ipcMain.handle('cap-bookmarks-add', async (event, req) => {
+  const url = String((req || {}).url || '').trim();
+  if (!url) return capBookmarks().list;
+  const title = String((req || {}).title || url).slice(0, 40);
+  const list = capBookmarks().list.filter((b) => b.url !== url);
+  list.push({ title, url });
+  try { writeSettings({ capBookmarks: list }); } catch (e) {}
+  return list;
+});
 
 function capProbeSource() {
   try { return fs.readFileSync(path.join(__dirname, 'cap', 'probe.js'), 'utf8'); } catch (e) { return ''; }
@@ -1129,93 +1199,114 @@ function capSend(payload) {
   try { if (win && !win.isDestroyed()) win.webContents.send('cap-event', payload); } catch (e) {}
 }
 
-async function capOpenInternal(url, useProbe) {
-  url = String(url || '').trim();
-  if (!url) url = 'about:blank';
-  if (!/^(https?:|about:)/i.test(url)) return { ok: false, msg: '请输入 http(s) 地址' };
-  if (capWin && !capWin.isDestroyed()) { try { capWin.destroy(); } catch (e) {} capWin = null; }
-  capBodies.clear();
-  capWin = new BrowserWindow({
-    width: 1180, height: 820, title: '抓包 - ' + url,
-    webPreferences: { contextIsolation: true, nodeIntegration: false }
-  });
-  capWin.setMenuBarVisibility(false);
-  const attachAndEnable = async () => {
-    try { if (!capWin.webContents.debugger.isAttached()) capWin.webContents.debugger.attach('1.3'); }
-    catch (e) { logLine('ERROR', 'cap attach failed: ' + e.message); return false; }
-    try {
-      await capWin.webContents.debugger.sendCommand('Page.enable');
-      await capWin.webContents.debugger.sendCommand('Runtime.enable');
-      await capWin.webContents.debugger.sendCommand('Network.enable', { maxTotalBufferSize: 16 * 1024 * 1024, maxResourceBufferSize: 4 * 1024 * 1024 });
-      const src = useProbe ? capProbeSource() : '';
-      if (src) await capWin.webContents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: src });
-      return true;
-    } catch (e) { logLine('ERROR', 'cap enable failed: ' + e.message); return false; }
-  };
-  const dbg = capWin.webContents.debugger;
-  const deferredAttach = true;  // 加载完成后再附加，避免 target closed
-  if ((global.__capPlainMode || false) === true) { capWin.loadURL(url); return { ok: true, plain: true, id: capWin.id }; }
+function capCmd(cmd, extra) {
+  try { if (capWin && !capWin.isDestroyed()) capWin.webContents.send('cap-cmd', Object.assign({ cmd }, extra || {})); } catch (e) {}
+}
+
+// 给每个标签页的 webContents 挂 CDP 抓包 + 注入探针
+function capAttach(tabWc) {
+  if (!tabWc) return;
+  const dbg = tabWc.debugger;
+  try { if (!dbg.isAttached()) dbg.attach('1.3'); }
+  catch (e) { logLine('ERROR', 'cap attach failed: ' + e.message); return; }
+  const tabId = tabWc.id;
   dbg.on('message', async (evt, method, params) => {
     if (method === 'Network.requestWillBeSent') {
       const r = params.request || {};
-      capSend({ kind: 'req', id: params.requestId, method: r.method, url: r.url, type: params.type,
-        postData: r.postData || '', headers: r.headers || {}, ts: Date.now() });
+      capSend({ kind: 'req', id: params.requestId, tabId, method: r.method, url: r.url, type: params.type, postData: r.postData || '', headers: r.headers || {}, ts: Date.now() });
     } else if (method === 'Network.responseReceived') {
       const r = params.response || {};
-      capSend({ kind: 'res', id: params.requestId, status: r.status, mime: r.mimeType || '', headers: r.headers || {} });
+      capSend({ kind: 'res', id: params.requestId, tabId, status: r.status, mime: r.mimeType || '', headers: r.headers || {} });
     } else if (method === 'Network.loadingFinished') {
       try {
         const body = await dbg.sendCommand('Network.getResponseBody', { requestId: params.requestId });
         const text = body.base64Encoded ? Buffer.from(body.body, 'base64').toString('utf8') : body.body;
-        capBodies.set(params.requestId, text.slice(0, 200 * 1024));
-        capSend({ kind: 'body', id: params.requestId, body: text.slice(0, 200 * 1024) });
+        capSend({ kind: 'body', id: params.requestId, tabId, body: text.slice(0, 200 * 1024) });
       } catch (e) {}
     } else if (method === 'Page.frameNavigated') {
       const f = params.frame || {};
-      if (!f.parentId) capSend({ kind: 'nav', url: f.url || '', title: f.name || '' });
+      if (!f.parentId) capSend({ kind: 'nav', tabId, url: f.url || '', title: f.name || '' });
     } else if (method === 'Runtime.consoleAPICalled') {
       const args = params.args || [];
       const first = args[0] && args[0].value;
       if (typeof first === 'string' && first.startsWith('__PROBE__')) {
         try {
           const data = JSON.parse(first.slice(9));
-          capSend({ kind: 'probe', type: data.type, data: data.data, t: data.t });
+          capSend({ kind: 'probe', tabId, type: data.type, data: data.data, t: data.t });
         } catch (e) {}
       }
     }
   });
-  capWin.webContents.once('did-finish-load', async () => {
-    const ok = await attachAndEnable();
-    if (ok && useProbe) { try { capWin.webContents.reload(); } catch (e) {} }
-    capSend({ kind: 'attached', ok, probe: useProbe });
-    logLine('INFO', 'cap attached=' + ok + ' probe=' + useProbe);
+  (async () => {
+    try {
+      await dbg.sendCommand('Page.enable');
+      await dbg.sendCommand('Runtime.enable');
+      await dbg.sendCommand('Network.enable', { maxTotalBufferSize: 16 * 1024 * 1024, maxResourceBufferSize: 4 * 1024 * 1024 });
+      if (capProbeOn) {
+        const src = capProbeSource();
+        if (src) {
+          await dbg.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: src });
+          try { tabWc.reload(); } catch (e) {}
+        }
+      }
+      logLine('INFO', 'cap attached tab=' + tabId + ' probe=' + capProbeOn);
+    } catch (e) { logLine('ERROR', 'cap enable failed: ' + e.message); }
+  })();
+  try {
+    tabWc.setWindowOpenHandler(({ url }) => { capCmd('newtab', { url }); return { action: 'deny' }; });
+  } catch (e) {}
+}
+
+ipcMain.on('cap-shell-ready', () => {
+  if (!capWin || capWin.isDestroyed()) return;
+  const init = capPendingInit || { url: capHome(), probe: capProbeOn };
+  try { capWin.webContents.send('cap-init', init); } catch (e) {}
+});
+
+ipcMain.on('cap-tab-created', (event, msg) => {
+  const id = msg && msg.id;
+  if (!id) return;
+  const wc = webContents.fromId(id);
+  if (wc) capAttach(wc);
+});
+
+async function capOpenInternal(url, useProbe) {
+  url = String(url || '').trim() || capHome();
+  capProbeOn = useProbe !== false;
+  if (capWin && !capWin.isDestroyed()) { try { capWin.destroy(); } catch (e) {} capWin = null; }
+  capWin = new BrowserWindow({
+    width: 1280, height: 860, title: '抓包浏览器',
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { color: '#dee1e6', symbolColor: '#3c4043', height: 40 },
+    webPreferences: {
+      preload: path.join(__dirname, 'cap', 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      webviewTag: true
+    }
   });
-  capWin.loadURL(url);
-  capWin.on('closed', () => { logLine('INFO', 'cap win closed'); capWin = null; capSend({ kind: 'closed' }); });
-  capWin.webContents.on('render-process-gone', (e, d) => logLine('ERROR', 'cap render gone: ' + JSON.stringify(d)));
-  capWin.webContents.on('did-fail-load', (e, code, desc) => logLine('ERROR', 'cap load fail ' + code + ' ' + desc));
-  return { ok: true, probe: useProbe };
+  capWin.setMenuBarVisibility(false);
+  capPendingInit = { url, probe: capProbeOn };
+  capWin.loadFile(path.join(__dirname, 'cap', 'shell.html'));
+  capWin.on('closed', () => { capWin = null; capSend({ kind: 'closed' }); });
+  return { ok: true, probe: capProbeOn, shell: true };
 }
 
 ipcMain.handle('capOpen', async (event, opts) => {
   const o = opts || {};
-  return capOpenInternal(o.url, !!o.probe);
+  return capOpenInternal(o.url, o.probe);
 });
 
 ipcMain.handle('capNavigate', async (event, opts) => {
   const url = String((opts || {}).url || '').trim();
-  if (!capWin || capWin.isDestroyed()) {
-    if (!url) return { ok: false, msg: '浏览器还没打开' };
-    return capOpenInternal(url, !!(opts || {}).probe);
-  }
-  if (!url) return { ok: true };
-  try { capWin.loadURL(/^https?:\/\//i.test(url) ? url : 'https://' + url); return { ok: true }; }
-  catch (e) { return { ok: false, msg: e.message }; }
+  if (!capWin || capWin.isDestroyed()) return capOpenInternal(url, capProbeOn);
+  capCmd('navigate', { url });
+  return { ok: true };
 });
 
-ipcMain.handle('capBack', async () => { if (capWin && !capWin.isDestroyed()) capWin.webContents.navigationHistory.goBack(); return { ok: true }; });
-ipcMain.handle('capForward', async () => { if (capWin && !capWin.isDestroyed()) capWin.webContents.navigationHistory.goForward(); return { ok: true }; });
-ipcMain.handle('capReload', async () => { if (capWin && !capWin.isDestroyed()) capWin.webContents.reload(); return { ok: true }; });
+ipcMain.handle('capBack', async () => { capCmd('back'); return { ok: true }; });
+ipcMain.handle('capForward', async () => { capCmd('forward'); return { ok: true }; });
+ipcMain.handle('capReload', async () => { capCmd('reload'); return { ok: true }; });
 
 ipcMain.handle('capClose', async () => {
   if (capWin && !capWin.isDestroyed()) { try { capWin.destroy(); } catch (e) {} }
