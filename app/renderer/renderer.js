@@ -893,6 +893,7 @@ document.addEventListener('DOMContentLoaded', boot);
 // 按钮命中 HTCAPTION，点击被当成"拖动窗口"而失效。这里改成主进程跟随光标移窗，
 // 交互（点击 / 输入 / 下拉 / 滚动 / hover）完全不受影响。
 function initWindowDrag() {
+  return; // 已改用 CSS -webkit-app-region，避免与原生拖动叠加
   const NO_DRAG = [
     'button', 'input', 'select', 'textarea', 'option', 'a', 'label',
     '.switch', '.check-all', '.chip', '.sys-tab', '.sys-thead span.sortable', '.col-resizer'
