@@ -3542,9 +3542,12 @@ async function loadCtxMenu(keepScroll) {
   const r = await window.api.ctxScan();
   if (!r || !r.ok) { box.innerHTML = '<div class="empty-tip">读取失败：' + ((r && r.error) || '') + '</div>'; return; }
   const items = r.items || [];
+  state.ctxItems = items;
   box.innerHTML = '';
   if (!items.length) { box.innerHTML = '<div class="empty-tip">没有找到右键菜单项</div>'; return; }
-  items.forEach(it => {
+  const q = ($('ctxSearch') && $('ctxSearch').value || '').trim().toLowerCase();
+  const shown = q ? items.filter(it => ((it.display||'') + ' ' + (it.name||'') + ' ' + (it.base||'') + ' ' + (it.root||'') + ' ' + (it.command||'') + ' ' + (it.clsid||'')).toLowerCase().includes(q)) : items;
+  shown.forEach(it => {
     const row = document.createElement('div'); row.className = 'sys-row ctx';
     const name = document.createElement('div'); name.className = 'cell name'; name.textContent = it.display || it.name; name.title = it.path; row.appendChild(name);
     const type = document.createElement('div'); type.className = 'cell muted'; type.textContent = it.type; row.appendChild(type);

@@ -10,6 +10,47 @@
 )
 $ErrorActionPreference = 'Stop'
 
+Add-Type -Namespace Win32 -Name Shlwapi -MemberDefinition `
+  '[DllImport("shlwapi.dll", CharSet = CharSet.Unicode)] public static extern int SHLoadIndirectString(string pszSource, System.Text.StringBuilder pszOutBuf, int cchOutBuf, System.IntPtr ppvReserved);' -ErrorAction SilentlyContinue
+
+function Resolve-Indirect([string]$raw) {
+  if (-not $raw) { return '' }
+  if ($raw.StartsWith('@')) {
+    try {
+      $sb = New-Object System.Text.StringBuilder 1024
+      $hr = [Win32.Shlwapi]::SHLoadIndirectString($raw, $sb, 1024, [IntPtr]::Zero)
+      if ($hr -eq 0 -and $sb.Length -gt 0) { return $sb.ToString() }
+    } catch {}
+    return $raw
+  }
+  return $raw
+}
+
+function Resolve-Display([string]$keyPath, [string]$clsid) {
+  $candidates = @()
+  try { $v = [string](Get-ItemProperty -LiteralPath $keyPath -ErrorAction Stop).'(default)'; if ($v) { $candidates += $v } } catch {}
+  foreach ($n in @('MUIVerb', 'DisplayName')) {
+    try {
+      $v = [string](Get-ItemProperty -LiteralPath $keyPath -Name $n -ErrorAction Stop).$n
+      if ($v) { $candidates += $v }
+    } catch {}
+  }
+  if ($clsid) {
+    $ck = "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid"
+    try { $v = [string](Get-ItemProperty -LiteralPath $ck -ErrorAction Stop).'(default)'; if ($v) { $candidates += $v } } catch {}
+    try {
+      $v = [string](Get-ItemProperty -LiteralPath $ck -Name 'LocalizedString' -ErrorAction Stop).LocalizedString
+      if ($v) { $candidates += $v }
+    } catch {}
+  }
+  foreach ($c in $candidates) {
+    $r = Resolve-Indirect $c
+    if ($r -and -not $r.StartsWith('@') -and $r -ne $clsid) { return $r }
+  }
+  if ($candidates.Count) { return (Resolve-Indirect $candidates[0]) }
+  return ''
+}
+
 function Emit($obj) {
   $json = $obj | ConvertTo-Json -Depth 6
   if ($Out) { $json | Out-File -FilePath $Out -Encoding utf8 } else { $json }
@@ -79,12 +120,15 @@ switch ($Mode) {
           if (-not $isHandler) {
             try { $cmd = [string](Get-ItemProperty -LiteralPath (Join-Path $_.PSPath 'command') -Name '' -ErrorAction Stop).'(default)' } catch {}
           }
+          $disp = Resolve-Display $_.PSPath $clsid
+          if (-not $disp) { $disp = Get-Display $_.PSPath }
+          if ($_.PSChildName -eq 'EPP' -or $clsid -eq '{09A47860-11B0-4DA5-AFA5-26D86198A780}') { $disp = '使用 Microsoft Defender 扫描…（EPP）' }
           [void]$rows.Add([pscustomobject]@{
             root = $root
             base = $base
             name = $_.PSChildName
             path = $keyPath
-            display = (Get-Display $_.PSPath)
+            display = $disp
             type = $(if ($isHandler) { 'shell扩展' } else { '命令' })
             clsid = $clsid
             command = $cmd
