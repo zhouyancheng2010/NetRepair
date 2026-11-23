@@ -902,7 +902,7 @@ function initWindowDrag() {
   const start = (e) => {
     if (e.button !== 0 || dragging) return;
     const t = e.target;
-    if (t && t.closest && t.closest(NO_DRAG)) return;
+    // 任意位置都能拖动（含按钮/输入框/下拉/开关/表头/列宽手柄）
     dragging = true;
     window.api.startDrag();
   };

@@ -79,7 +79,7 @@ function createWindow() {
   const savedW = Number.isInteger(saved.width) ? saved.width : 0;
   const savedH = Number.isInteger(saved.height) ? saved.height : 0;
   const width = Math.min(savedW >= 1050 ? savedW : 1120, maxW);
-  const height = Math.min(savedH >= 740 ? savedH : 800, maxH);
+  const height = Math.min(savedH >= 700 ? savedH : 750, maxH);
 
   let x = Number.isInteger(saved.x) ? saved.x : Math.round(area.x + (area.width - width) / 2);
   let y = Number.isInteger(saved.y) ? saved.y : Math.round(area.y + (area.height - height) / 2);
@@ -93,7 +93,7 @@ function createWindow() {
     x,
     y,
     minWidth: 1040,
-    minHeight: 720,
+    minHeight: 690,
     backgroundColor: '#f7fafd',
     title: '安全卫士',
     icon: path.join(__dirname, 'icon.ico'),
