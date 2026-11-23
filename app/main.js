@@ -72,12 +72,14 @@ let trayTipShown = false;
 function createWindow() {
   // 恢复上次尺寸，但必须夹在当前屏幕可用区域内（换显示器/分辨率变化后不至于超屏）
   const area = screen.getPrimaryDisplay().workArea;
-  const saved = readSettings().windowBounds || {};
+  const cfg = readSettings();
+  const saved = cfg.windowBounds || {};
   const maxW = Math.max(900, area.width - 40);
   const maxH = Math.max(680, area.height - 40);
-  // 旧版本存的 960x640 会让界面显得局促，低于下限时直接用新的默认尺寸
-  const savedW = Number.isInteger(saved.width) ? saved.width : 0;
-  const savedH = Number.isInteger(saved.height) ? saved.height : 0;
+  // 版本变化时忽略旧尺寸，避免旧 windowBounds 把新默认尺寸盖掉
+  const sameVersion = cfg.uiVersion === app.getVersion();
+  const savedW = sameVersion && Number.isInteger(saved.width) ? saved.width : 0;
+  const savedH = sameVersion && Number.isInteger(saved.height) ? saved.height : 0;
   const width = Math.min(savedW >= 1050 ? savedW : 1120, maxW);
   const height = Math.min(savedH >= 700 ? savedH : 750, maxH);
 
@@ -118,7 +120,11 @@ function createWindow() {
   // 开机自启时静默启动（--hidden），不弹窗
   const startHidden = process.argv.includes('--hidden');
   win.once('ready-to-show', () => {
-    if (!startHidden) win.show();
+    try {
+    const b = win.getBounds();
+    writeSettings({ uiVersion: app.getVersion(), windowBounds: { x: b.x, y: b.y, width: b.width, height: b.height } });
+  } catch (e) {}
+  if (!startHidden) win.show();
   });
 
   let saveTimer = null;
@@ -1766,6 +1772,10 @@ ipcMain.handle('openProxySettings', async () => {
 function showWindow(view) {
   if (!win) return;
   if (win.isMinimized()) win.restore();
+  try {
+    const b = win.getBounds();
+    writeSettings({ uiVersion: app.getVersion(), windowBounds: { x: b.x, y: b.y, width: b.width, height: b.height } });
+  } catch (e) {}
   win.show();
   win.focus();
   if (view) {
