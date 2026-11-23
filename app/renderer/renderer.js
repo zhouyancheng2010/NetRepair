@@ -904,7 +904,6 @@ function initWindowDrag() {
     if (e.button !== 0 || dragging) return;
     const t = e.target;
     if (t && t.closest && t.closest(NO_DRAG)) return;
-    if (t && t.closest && t.closest('.sys-scroll, .scroll-area, .list-scroll, .card-body')) return;
     dragging = true;
     window.api.startDrag();
   };
