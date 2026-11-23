@@ -1,5 +1,5 @@
 ﻿param(
-  [ValidateSet('scan', 'disable', 'enable', 'restore', 'backups', 'lock', 'unlock', 'recheck')]
+  [ValidateSet('scan', 'disable', 'enable', 'restore', 'backups', 'lock', 'unlock', 'lockkey', 'unlockkey', 'recheck')]
   [string]$Mode = 'scan',
   [string]$Root = '',
   [string]$Base = '',
@@ -8,7 +8,7 @@
   [string]$Clsid = '',
   [string]$Label = ''
 )
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Continue'
 
 Add-Type -Namespace Win32 -Name Shlwapi -MemberDefinition `
   '[DllImport("shlwapi.dll", CharSet = CharSet.Unicode)] public static extern int SHLoadIndirectString(string pszSource, System.Text.StringBuilder pszOutBuf, int cchOutBuf, System.IntPtr ppvReserved);' -ErrorAction SilentlyContinue
@@ -51,6 +51,11 @@ function Resolve-Display([string]$keyPath, [string]$clsid) {
   return ''
 }
 
+trap {
+  try { Emit @{ ok = $false; error = $_.Exception.Message; line = $_.InvocationInfo.ScriptLineNumber } } catch {}
+  exit 1
+}
+
 function Emit($obj) {
   $json = $obj | ConvertTo-Json -Depth 6
   if ($Out) { $json | Out-File -FilePath $Out -Encoding utf8 } else { $json }
@@ -59,6 +64,7 @@ function Emit($obj) {
 
 $backupDir = Join-Path $env:APPDATA 'safe-center\ctxmenu'
 $backupIndex = Join-Path $backupDir 'index.json'
+$lockFile = Join-Path $backupDir 'locks.json'
 if (-not (Test-Path $backupDir)) { New-Item -ItemType Directory -Path $backupDir -Force | Out-Null }
 
 $bases = @(
@@ -88,6 +94,13 @@ function Get-Display($key) {
   return $v
 }
 
+function Get-Locks {
+  if (Test-Path $lockFile) { try { return @(Get-Content $lockFile -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { return @() } }
+  return @()
+}
+
+function Save-Locks($list) { (@($list) | ConvertTo-Json -Depth 6) | Out-File -FilePath $lockFile -Encoding utf8 }
+
 function Get-Backups {
   if (Test-Path $backupIndex) {
     try { return @(Get-Content $backupIndex -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { return @() }
@@ -104,6 +117,8 @@ switch ($Mode) {
   'scan' {
     $disabled = @{}
     foreach ($b in (Get-Backups)) { $disabled[[string]$b.path] = $true }
+    $lockedMap = @{}
+    foreach ($l in (Get-Locks)) { $lockedMap[[string]$l.path] = $true }
     $rows = New-Object System.Collections.ArrayList
     foreach ($root in @('HKCU', 'HKLM')) {
       foreach ($base in $bases) {
@@ -133,9 +148,24 @@ switch ($Mode) {
             clsid = $clsid
             command = $cmd
             disabled = [bool]$disabled[$keyPath]
+            locked = [bool]$lockedMap[$keyPath]
           })
         }
       }
+    }
+    foreach ($b in (Get-Backups)) {
+      $bp = [string]$b.path
+      if ($rows | Where-Object { $_.path -eq $bp }) { continue }
+      $parts = $bp -split '\\'
+      if ($parts.Count -lt 4) { continue }
+      $root = $parts[0]
+      $name = $parts[-1]
+      $base = ($parts[2..($parts.Count - 2)] -join '\\')
+      [void]$rows.Add([pscustomobject]@{
+        root = $root; base = $base; name = $name; path = $bp
+        display = ('[已禁用] ' + $name); type = '命令'; clsid = ''
+        command = ''; disabled = $true; locked = [bool]$lockedMap[$bp]
+      })
     }
     Emit @{ ok = $true; items = @($rows); total = $rows.Count }
   }
@@ -179,6 +209,47 @@ switch ($Mode) {
     Emit @{ ok = $true; restored = $n }
   }
 
+  'lockkey' {
+    if (-not $Root -or -not $Base -or -not $Name) { throw '缺少 Root/Base/Name' }
+    $keyPath = "$Root\Software\Classes\$Base\$Name"
+    $safe = ($keyPath -replace '[\\/:*?"<>|]', '_')
+    $regFile = Join-Path $backupDir ($safe + '.reg')
+    if (-not (Test-Path $regFile)) {
+      & reg export $keyPath $regFile /y | Out-Null
+    }
+    & reg delete $keyPath /f 2>$null | Out-Null
+    $locks = @(Get-Locks)
+    if (-not ($locks | Where-Object { $_.path -eq $keyPath })) {
+      $locks += [pscustomobject]@{ path = $keyPath; root = $Root; base = $Base; name = $Name; label = $Label; clsid = $Clsid; at = (Get-Date).ToString('s') }
+      Save-Locks $locks
+    }
+    if ($Clsid) {
+      $bk = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked'
+      $null = New-Item -Path "Registry::$bk" -Force -ErrorAction SilentlyContinue
+      & reg add $bk /v $Clsid /t REG_SZ /d $Label /f | Out-Null
+    }
+    Emit @{ ok = $true; path = $keyPath; locked = $true }
+  }
+
+  'unlockkey' {
+    if (-not $Root -or -not $Base -or -not $Name) { throw '缺少 Root/Base/Name' }
+    $keyPath = "$Root\Software\Classes\$Base\$Name"
+    $locks = @(Get-Locks | Where-Object { $_.path -ne $keyPath })
+    Save-Locks $locks
+    $safe = ($keyPath -replace '[\\/:*?"<>|]', '_')
+    $regFile = Join-Path $backupDir ($safe + '.reg')
+    if (Test-Path $regFile) {
+      & reg import $regFile 2>$null | Out-Null
+      $list = @(Get-Backups | Where-Object { $_.path -ne $keyPath })
+      Save-Backups $list
+    }
+    if ($Clsid) {
+      $bk = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked'
+      & reg delete $bk /v $Clsid /f 2>$null | Out-Null
+    }
+    Emit @{ ok = $true; path = $keyPath; locked = $false }
+  }
+
   'lock' {
     if (-not $Clsid) { throw '缺少 Clsid' }
     $key = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked'
@@ -196,14 +267,22 @@ switch ($Mode) {
   }
 
   'recheck' {
-    $list = @(Get-Backups)
-    $back = 0
-    foreach ($b in $list) {
-      $p = [string]$b.path
+    $reappeared = 0
+    $relocked = 0
+    foreach ($l in (Get-Locks)) {
+      $p = [string]$l.path
       $reg = 'Registry::' + ($p -replace '^(HKCU|HKLM)\\', '$1\')
-      if (Test-Path -LiteralPath $reg) { $back++ }
+      if (Test-Path -LiteralPath $reg) {
+        $reappeared++
+        try { & reg delete $p /f | Out-Null } catch {}
+        if ($LASTEXITCODE -eq 0) { $relocked++ }
+        if ($l.clsid) {
+          $bk = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked'
+          & reg add $bk /v $l.clsid /t REG_SZ /d ([string]$l.label) /f 2>$null | Out-Null
+        }
+      }
     }
-    Emit @{ ok = $true; back = $back; tracked = $list.Count }
+    Emit @{ ok = $true; back = $reappeared; relocked = $relocked; locks = @(Get-Locks).Count }
   }
 
   'backups' {

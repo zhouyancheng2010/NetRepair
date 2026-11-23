@@ -3552,28 +3552,31 @@ async function loadCtxMenu(keepScroll) {
     const name = document.createElement('div'); name.className = 'cell name'; name.textContent = it.display || it.name; name.title = it.path; row.appendChild(name);
     const type = document.createElement('div'); type.className = 'cell muted'; type.textContent = it.type; row.appendChild(type);
     const loc = document.createElement('div'); loc.className = 'cell muted'; loc.textContent = it.root + ' · ' + it.base; loc.title = it.path; row.appendChild(loc);
-    const st = document.createElement('div'); st.className = 'cell'; st.innerHTML = it.disabled ? '<span class="pill off">已备份</span>' : '<span class="pill on">启用中</span>'; row.appendChild(st);
+    const st = document.createElement('div'); st.className = 'cell'; st.innerHTML = it.locked ? '<span class="pill off">已锁定</span>' : (it.disabled ? '<span class="pill off">已备份</span>' : '<span class="pill on">启用中</span>'); row.appendChild(st);
     const act = document.createElement('div'); act.className = 'cell act';
     const b = document.createElement('button'); b.className = 'btn ghost tiny';
-    b.textContent = '禁用';
-    b.title = '导出注册表备份后删除该项';
+    b.textContent = it.disabled ? '启用' : '禁用';
+    b.title = it.disabled ? '从备份恢复该注册表项' : '导出注册表备份后删除该项';
     b.addEventListener('click', async () => {
-      if (!window.confirm('禁用「' + (it.display || it.name) + '」？\n\n会先导出注册表备份，可随时恢复。')) return;
-      const res = await window.api.ctxDisable({ path: it.path });
-      toast(res && res.ok ? '已禁用并备份' : ('失败：' + ((res && res.error) || '')), res && res.ok ? 'ok' : 'err');
+      if (!it.disabled && !window.confirm('禁用「' + (it.display || it.name) + '」？\n\n会先导出注册表备份，可随时恢复。')) return;
+      const req = { path: it.path };
+      const res = it.disabled ? await window.api.ctxEnable(req) : await window.api.ctxDisable(req);
+      toast(res && res.ok ? (it.disabled ? '已启用（已恢复注册表）' : '已禁用并备份') : ('失败：' + ((res && res.error) || '')), res && res.ok ? 'ok' : 'err');
       loadCtxMenu();
     });
     act.appendChild(b);
-    if (it.type === 'shell扩展' && it.clsid) {
-      const lk = document.createElement('button'); lk.className = 'btn ghost tiny'; lk.textContent = '锁定';
-      lk.title = '把 CLSID 加入 Shell Extensions\Blocked（需管理员），程序重写也会被系统拦住';
-      lk.addEventListener('click', async () => {
-        if (!window.confirm('锁定该扩展？\n\n将把 CLSID 写入 HKLM\\...\\Shell Extensions\\Blocked（需要管理员权限）。')) return;
-        const res = await window.api.ctxLock({ clsid: it.clsid, name: it.display || it.name });
-        toast(res && res.ok ? '已锁定' : ('锁定失败：' + ((res && res.error) || '')), res && res.ok ? 'ok' : 'err');
-      });
-      act.appendChild(lk);
-    }
+    const lk = document.createElement('button');
+    lk.className = 'btn ghost tiny';
+    lk.textContent = it.locked ? '解锁' : '锁定';
+    lk.title = it.locked ? '解除锁定并尽力恢复注册表' : '锁定：删除该项并记住，被程序写回时自动删除';
+    lk.addEventListener('click', async () => {
+      if (!it.locked && !window.confirm('锁定「' + (it.display || it.name) + '」？\n\n会先备份注册表，之后每次复查发现被写回都会自动删除。')) return;
+      const req = { path: it.path, label: it.display || it.name, clsid: it.clsid || '' };
+      const res = it.locked ? await window.api.ctxUnlockKey(req) : await window.api.ctxLockKey(req);
+      toast(res && res.ok ? (it.locked ? '已解锁' : '已锁定') : ('操作失败：' + ((res && res.error) || '')), res && res.ok ? 'ok' : 'err');
+      loadCtxMenu();
+    });
+    act.appendChild(lk);
     row.appendChild(act);
     box.appendChild(row);
   });

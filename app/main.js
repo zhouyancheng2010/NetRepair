@@ -1425,7 +1425,7 @@ ipcMain.handle('ctxDisable', async (event, req) => {
   const parts = path.split('\\');
   const root = parts[0];
   const name = parts[parts.length - 1];
-  const base = parts.slice(2, -1).join('\\');
+  const base = parts.slice(3, -1).join('\\');
   return runPSJson('ctxmenu.ps1', ['-Mode', 'disable', '-Root', root, '-Base', base, '-Name', name], false);
 });
 
@@ -1451,6 +1451,28 @@ ipcMain.handle('ctxUnlock', async (event, req) => {
 });
 
 ipcMain.handle('ctxRecheck', async () => runPSJson('ctxmenu.ps1', ['-Mode', 'recheck'], false));
+
+ipcMain.handle('ctxLockKey', async (event, req) => {
+  const o = req || {};
+  const parts = String(o.path || '').split('\\');
+  const root = parts[0];
+  const name = parts[parts.length - 1];
+  const base = parts.slice(3, -1).join('\\');
+  if (!root || !base || !name) return { ok: false, error: '路径不完整' };
+  return runPSJson('ctxmenu.ps1', ['-Mode', 'lockkey', '-Root', root, '-Base', base, '-Name', name,
+    '-Label', String(o.label || name), '-Clsid', String(o.clsid || '')], !!o.clsid);
+});
+
+ipcMain.handle('ctxUnlockKey', async (event, req) => {
+  const o = req || {};
+  const parts = String(o.path || '').split('\\');
+  const root = parts[0];
+  const name = parts[parts.length - 1];
+  const base = parts.slice(3, -1).join('\\');
+  if (!root || !base || !name) return { ok: false, error: '路径不完整' };
+  return runPSJson('ctxmenu.ps1', ['-Mode', 'unlockkey', '-Root', root, '-Base', base, '-Name', name,
+    '-Clsid', String(o.clsid || '')], !!o.clsid);
+});
 
 ipcMain.handle('startupStatus', async () => runPSJson('startup.ps1', ['-Mode', 'status'], false));
 
