@@ -187,7 +187,7 @@ switch ($Mode) {
       [void]$rows.Add([pscustomobject]@{
         root = $root; base = $base; name = $name; path = $bp
         display = ('[已禁用] ' + $name); type = '命令'; clsid = ''
-        command = ''; disabled = $true; locked = [bool]$lockedMap[$bp]
+        command = ''; disabled = $true; disabledBy = '备份'; locked = [bool]$lockedMap[$bp]
       })
     }
     # 已禁用/已锁定的排在最前，避免用户找不到“启用”入口
@@ -260,12 +260,20 @@ switch ($Mode) {
     if (-not $Root -or -not $Base -or -not $Name) { throw '缺少 Root/Base/Name' }
     $keyPath = "$Root\Software\Classes\$Base\$Name"
     $reg = 'Registry::' + ($keyPath -replace '^(HKCU|HKLM)\\', '$1\')
-    if (Test-Path -LiteralPath $reg) {
-      foreach ($vn in @('LegacyDisable', 'ProgrammaticAccessOnly', 'HideBasedOnVelocityId', 'Extended')) {
-        & reg delete $keyPath /v $vn /f 2>$null | Out-Null
-      }
+    if (-not (Test-Path -LiteralPath $reg)) {
+      Emit @{ ok = $false; path = $keyPath; error = '注册表项不存在（可能已被删除）' }
+      break
     }
-    Emit @{ ok = $true; path = $keyPath; enabled = $true }
+    $removed = @()
+    foreach ($vn in @('LegacyDisable', 'ProgrammaticAccessOnly', 'HideBasedOnVelocityId', 'Extended')) {
+      & reg delete $keyPath /v $vn /f 2>$null | Out-Null
+      if ($LASTEXITCODE -eq 0) { $removed += $vn }
+    }
+    $still = @()
+    foreach ($vn in @('LegacyDisable', 'ProgrammaticAccessOnly', 'HideBasedOnVelocityId', 'Extended')) {
+      try { $null = Get-ItemProperty -LiteralPath $reg -Name $vn -ErrorAction Stop; $still += $vn } catch {}
+    }
+    Emit @{ ok = ($still.Count -eq 0); path = $keyPath; removed = $removed; remaining = $still }
   }
 
   'unlockkey' {

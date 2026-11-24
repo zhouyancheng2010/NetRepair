@@ -3593,9 +3593,10 @@ function renderCtxRows() {
       if (!off && !window.confirm('禁用「' + (it.display || it.name) + '」？\n\n会先导出注册表备份，可随时恢复。')) return;
       const req = { path: it.path };
       const wasDisabled = !!off;
-      const res = wasDisabled
-        ? (it.disabledBy === 'LegacyDisable' ? await window.api.ctxEnableKey(req) : await window.api.ctxEnable(req))
-        : await window.api.ctxDisable(req);
+      let res = null;
+      if (!wasDisabled) res = await window.api.ctxDisable(req);
+      else if (it.disabledBy === '备份') res = await window.api.ctxEnable(req);
+      else res = await window.api.ctxEnableKey(req);
       if (res && res.ok) {
         it._display = it._display || it.display;
         it.disabled = !wasDisabled;
