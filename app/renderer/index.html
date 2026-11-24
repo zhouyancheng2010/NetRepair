@@ -108,7 +108,6 @@
           </svg>
           <span>快照</span>
         </button>
-        <button class="nav-item" data-view="ctxmenu"><span class="ico">☰</span><span>右键菜单</span></button>
       <button class="nav-item" data-view="power"><span class="ico">⏻</span><span>电源与唤醒</span></button>
       <button class="nav-item" data-view="startup">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
@@ -143,7 +142,7 @@
       </nav>
 
       <div class="rail-foot">
-        <span class="pill subtle" id="verPill">v2.4.66</span>
+        <span class="pill subtle" id="verPill">v2.4.67</span>
       </div>
     </aside>
 
@@ -638,24 +637,6 @@
         </section>
 
         <!-- ============ 启动项 ============ -->
-        <section class="view" id="view-ctxmenu">
-      <div class="view-head">
-        <div><p class="sub">管理资源管理器右键菜单项（禁用会先备份注册表，可随时恢复）</p></div>
-        <div class="head-actions"><input id="ctxSearch" class="inp narrow" placeholder="搜索名称/位置/命令" />
-          <span class="hint" id="ctxSummary">—</span>
-          <button class="btn ghost small" id="btnCtxRefresh">刷新</button>
-          <button class="btn ghost small" id="btnCtxRecheck">立即复查</button>
-          <label class="hint" style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" id="chkCtxWatch" />每5分钟复查</label><button class="btn ghost small" id="btnCtxRestore">全部恢复</button>
-          <button class="btn ghost small" id="btnCtxRestartExplorer">重启资源管理器</button>
-          <button class="btn ghost small" id="btnCtxDisableMatched">禁用匹配项</button>
-          <button class="btn ghost small" id="btnCtxEnableMatched">启用匹配项</button></div>
-      </div>
-      <div class="sys-table" id="ctxTable">
-        <div class="sys-thead ctx"><span>名称</span><span>类型</span><span>位置</span><span>状态</span><span class="act-col">操作</span></div>
-        <div id="ctxRows"></div>
-      </div>
-      <p class="hint" style="margin-top:8px">说明：HKLM 条目需要管理员权限；禁用后若被程序更新重新写回，再次禁用即可。备份在 %APPDATA%\safe-center\ctxmenu。</p>
-    </section>
 
     <section class="view" id="view-power">
       <div class="view-head">
@@ -927,7 +908,7 @@
             <div class="set-group">
               <div class="set-group-title">关于</div>
               <div class="about-grid">
-                <div class="about-item"><span>版本</span><b id="aboutVer">2.4.66</b></div>
+                <div class="about-item"><span>版本</span><b id="aboutVer">2.4.67</b></div>
                 <div class="about-item"><span>构建时间</span><b id="aboutBuild">—</b></div>
                 <div class="about-item"><span>核心</span><b>Native C++ (Win32)</b></div>
                 <div class="about-item"><span>后端</span><b id="aboutCore">检测中…</b></div>

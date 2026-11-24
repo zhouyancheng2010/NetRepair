@@ -40,7 +40,7 @@ function switchView(name) {
   state.view = name;
   document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.view === name));
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
-  const titles = { network: '网络修复', nm: '网络管理', clean: '垃圾清理', big: '大文件', bsod: '蓝屏修复', audit: '安全检查', sys: '系统', share: '共享', users: '用户', ctxmenu: '右键菜单', power: '电源与唤醒', cred: '凭据', settings: '设置' };
+  const titles = { network: '网络修复', nm: '网络管理', clean: '垃圾清理', big: '大文件', bsod: '蓝屏修复', audit: '安全检查', sys: '系统', share: '共享', users: '用户', power: '电源与唤醒', cred: '凭据', settings: '设置' };
   $('pageTitle').textContent = titles[name] || '';
 
   if (name === 'clean' && !state.clean && !state.cleanBusy) loadClean();
@@ -51,7 +51,6 @@ function switchView(name) {
   if (name === 'audit') loadAudit();
   if (name === 'sys') initSysView();
   if (name === 'share') initShareView();
-  if (name === 'ctxmenu') loadCtxMenu();
   if (name === 'power') loadPower();
   if (name === 'users') initUsersView();
   if (name === 'cred') initCredView();
