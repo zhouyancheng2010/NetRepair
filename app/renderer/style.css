@@ -878,3 +878,15 @@ label.inline { display: flex; align-items: center; gap: 4px; }
 .btn.ghost.tiny.danger:hover { background: #fce8e6; }
 .btn.ghost.tiny.success { color: #137333; }
 .btn.ghost.tiny.success:hover { background: #e6f4ea; }
+
+
+/* 电源与唤醒 */
+.power-cards { display: flex; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+.power-card { flex: 1 1 180px; background: var(--card); border: 1px solid var(--stroke); border-radius: 14px; padding: 12px 14px; }
+.power-card b { display: block; font-size: 12px; color: var(--text-faint); font-weight: 500; margin-bottom: 6px; }
+.power-card .v { font-size: 18px; font-weight: 600; color: #14243a; }
+.power-card.warn .v { color: #c5221f; }
+.power-card.ok .v { color: #137333; }
+.sys-thead.power, .sys-row.power { grid-template-columns: 80px 90px minmax(160px,1.2fr) minmax(160px,1.4fr) 110px; }
+#powerRows { flex: 1; min-height: 0; overflow-y: auto; }
+#powerTable .sys-thead { position: sticky; top: 0; z-index: 2; background: var(--card); }

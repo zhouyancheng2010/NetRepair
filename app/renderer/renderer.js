@@ -40,7 +40,7 @@ function switchView(name) {
   state.view = name;
   document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.view === name));
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
-  const titles = { network: '网络修复', nm: '网络管理', clean: '垃圾清理', big: '大文件', bsod: '蓝屏修复', audit: '安全检查', sys: '系统', share: '共享', users: '用户', ctxmenu: '右键菜单', cred: '凭据', settings: '设置' };
+  const titles = { network: '网络修复', nm: '网络管理', clean: '垃圾清理', big: '大文件', bsod: '蓝屏修复', audit: '安全检查', sys: '系统', share: '共享', users: '用户', ctxmenu: '右键菜单', power: '电源与唤醒', cred: '凭据', settings: '设置' };
   $('pageTitle').textContent = titles[name] || '';
 
   if (name === 'clean' && !state.clean && !state.cleanBusy) loadClean();
@@ -52,6 +52,7 @@ function switchView(name) {
   if (name === 'sys') initSysView();
   if (name === 'share') initShareView();
   if (name === 'ctxmenu') loadCtxMenu();
+  if (name === 'power') loadPower();
   if (name === 'users') initUsersView();
   if (name === 'cred') initCredView();
   if (name === 'snapshot') initSnapshotView();
@@ -3628,3 +3629,44 @@ function renderCtxRows() {
   });
 }
 
+
+
+async function loadPower() {
+  const cards = $('powerCards'), box = $('powerRows');
+  if (!cards || !box) return;
+  cards.innerHTML = '<div class="power-card"><b>正在读取 powercfg（约 5-8 秒）…</b><span class="v">—</span></div>';
+  box.innerHTML = '';
+  const r = await window.api.powerStatus();
+  if (!r || !r.ok) { cards.innerHTML = '<div class="power-card warn"><b>读取失败</b><span class="v">' + ((r && r.error) || '') + '</span></div>'; return; }
+  const fmt = (s) => (s > 0 ? Math.round(s / 60) + ' 分钟' : '从不');
+  const card = (label, value, cls) => '<div class="power-card ' + (cls || '') + '"><b>' + label + '</b><span class="v">' + value + '</span></div>';
+  cards.innerHTML =
+    card('熄屏超时', fmt(r.monitorTimeout), r.monitorTimeout > 0 ? 'ok' : 'warn') +
+    card('睡眠超时', fmt(r.sleepTimeout), r.sleepTimeout > 0 ? 'ok' : 'warn') +
+    card('屏保锁屏', r.screenSaverActive ? fmt(r.screenSaverTimeout) : '未启用', r.screenSaverActive ? 'ok' : 'warn') +
+    card('阻止项', (r.total || 0) + ' 个', (r.displayBlockers || r.systemBlockers) ? 'warn' : 'ok');
+  const items = r.items || [];
+  if (!items.length) { box.innerHTML = '<div class="empty-tip">没有程序在阻止熄屏或睡眠</div>'; return; }
+  items.forEach(it => {
+    const row = document.createElement('div'); row.className = 'sys-row power';
+    const kind = document.createElement('div'); kind.className = 'cell'; kind.textContent = it.kind; row.appendChild(kind);
+    const type = document.createElement('div'); type.className = 'cell muted'; type.textContent = it.type; row.appendChild(type);
+    const name = document.createElement('div'); name.className = 'cell name'; name.textContent = it.name || it.path || '未知'; name.title = it.path || ''; row.appendChild(name);
+    const reason = document.createElement('div'); reason.className = 'cell muted'; reason.textContent = it.reason || '—'; row.appendChild(reason);
+    const act = document.createElement('div'); act.className = 'cell act';
+    if (it.pid) {
+      const b = document.createElement('button'); b.className = 'btn ghost tiny danger'; b.textContent = '结束进程'; b.title = '进程结束可能丢失未保存数据';
+      b.addEventListener('click', async () => {
+        if (!window.confirm('结束「' + (it.name || it.path) + '」（PID ' + it.pid + '）？')) return;
+        const res = await window.api.powerKill({ pid: it.pid });
+        toast(res && res.ok ? '已结束' : ('失败：' + ((res && res.error) || '')), res && res.ok ? 'ok' : 'err');
+        loadPower();
+      });
+      act.appendChild(b);
+    } else {
+      act.innerHTML = '<span class="hint">驱动/系统占用</span>';
+    }
+    row.appendChild(act);
+    box.appendChild(row);
+  });
+}
