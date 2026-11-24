@@ -3546,10 +3546,37 @@ async function loadCtxMenu(keepScroll) {
   const offN = items.filter(x => x.disabled).length;
   const lockN = items.filter(x => x.locked).length;
   if ($('ctxSummary')) $('ctxSummary').textContent = '共 ' + items.length + ' 项 · 已禁用 ' + offN + ' · 已锁定 ' + lockN;
-  box.innerHTML = '';
-  if (!items.length) { box.innerHTML = '<div class="empty-tip">没有找到右键菜单项</div>'; return; }
+  state.ctxItems = items;
+  updateCtxSummary();
+  renderCtxRows();
+}
+
+function updateCtxSummary() {
+  const items = state.ctxItems || [];
+  const offN = items.filter(x => x.disabled).length;
+  const lockN = items.filter(x => x.locked).length;
+  if ($('ctxSummary')) $('ctxSummary').textContent = '共 ' + items.length + ' 项 · 已禁用 ' + offN + ' · 已锁定 ' + lockN;
+}
+
+function reorderCtx() {
+  const items = state.ctxItems || [];
+  items.sort((a, b) => {
+    const rank = (x) => (x.disabled ? 0 : (x.locked ? 1 : 2));
+    const d = rank(a) - rank(b);
+    if (d) return d;
+    return String(a.display || '').localeCompare(String(b.display || ''), 'zh');
+  });
+}
+
+function renderCtxRows() {
+  const box = $('ctxRows');
+  if (!box) return;
+  reorderCtx();
+  const items = state.ctxItems || [];
   const q = ($('ctxSearch') && $('ctxSearch').value || '').trim().toLowerCase();
   const shown = q ? items.filter(it => ((it.display||'') + ' ' + (it.name||'') + ' ' + (it.base||'') + ' ' + (it.root||'') + ' ' + (it.command||'') + ' ' + (it.clsid||'')).toLowerCase().includes(q)) : items;
+  box.innerHTML = '';
+  if (!shown.length) { box.innerHTML = '<div class="empty-tip">没有匹配的条目</div>'; return; }
   shown.forEach(it => {
     const row = document.createElement('div'); row.className = 'sys-row ctx';
     const name = document.createElement('div'); name.className = 'cell name'; name.textContent = it.display || it.name; name.title = it.path; row.appendChild(name);
@@ -3563,9 +3590,16 @@ async function loadCtxMenu(keepScroll) {
     b.addEventListener('click', async () => {
       if (!it.disabled && !window.confirm('禁用「' + (it.display || it.name) + '」？\n\n会先导出注册表备份，可随时恢复。')) return;
       const req = { path: it.path };
-      const res = it.disabled ? await window.api.ctxEnable(req) : await window.api.ctxDisable(req);
-      toast(res && res.ok ? (it.disabled ? '已启用（已恢复注册表）' : '已禁用并备份') : ('失败：' + ((res && res.error) || '')), res && res.ok ? 'ok' : 'err');
-      loadCtxMenu();
+      const wasDisabled = !!it.disabled;
+      const res = wasDisabled ? await window.api.ctxEnable(req) : await window.api.ctxDisable(req);
+      if (res && res.ok) {
+        it._display = it._display || it.display;
+        it.disabled = !wasDisabled;
+        it.display = it.disabled ? ('[已禁用] ' + (it.name || it._display)) : (it._display || it.name);
+        updateCtxSummary();
+        renderCtxRows();
+      }
+      toast(res && res.ok ? (wasDisabled ? '已启用（已恢复注册表）' : '已禁用并备份') : ('失败：' + ((res && res.error) || '')), res && res.ok ? 'ok' : 'err');
     });
     act.appendChild(b);
     const lk = document.createElement('button');
@@ -3575,12 +3609,21 @@ async function loadCtxMenu(keepScroll) {
     lk.addEventListener('click', async () => {
       if (!it.locked && !window.confirm('锁定「' + (it.display || it.name) + '」？\n\n会先备份注册表，之后每次复查发现被写回都会自动删除。')) return;
       const req = { path: it.path, label: it.display || it.name, clsid: it.clsid || '' };
-      const res = it.locked ? await window.api.ctxUnlockKey(req) : await window.api.ctxLockKey(req);
-      toast(res && res.ok ? (it.locked ? '已解锁' : '已锁定') : ('操作失败：' + ((res && res.error) || '')), res && res.ok ? 'ok' : 'err');
-      loadCtxMenu();
+      const wasLocked = !!it.locked;
+      const res = wasLocked ? await window.api.ctxUnlockKey(req) : await window.api.ctxLockKey(req);
+      if (res && res.ok) {
+        it._display = it._display || it.display;
+        it.locked = !wasLocked;
+        it.disabled = it.locked;
+        it.display = it.disabled ? ('[已禁用] ' + (it.name || it._display)) : (it._display || it.name);
+        updateCtxSummary();
+        renderCtxRows();
+      }
+      toast(res && res.ok ? (wasLocked ? '已解锁' : '已锁定') : ('操作失败：' + ((res && res.error) || '')), res && res.ok ? 'ok' : 'err');
     });
     act.appendChild(lk);
     row.appendChild(act);
     box.appendChild(row);
   });
 }
+
