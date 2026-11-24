@@ -861,3 +861,10 @@ body.col-resizing * { cursor: col-resize !important; }
 label.inline { display: flex; align-items: center; gap: 4px; }
 
 .sys-thead.ctx, .sys-row.ctx { grid-template-columns: minmax(180px,1.4fr) 90px minmax(220px,2fr) 80px 150px; }
+
+
+/* 右键菜单列表：内容可滚动，表头吸顶 */
+#ctxRows { flex: 1; min-height: 0; overflow-y: auto; }
+#ctxTable .sys-thead { position: sticky; top: 0; z-index: 2; background: var(--card); }
+#ctxRows::-webkit-scrollbar { width: 8px; }
+#ctxRows::-webkit-scrollbar-thumb { background: #cfd6df; border-radius: 4px; }
