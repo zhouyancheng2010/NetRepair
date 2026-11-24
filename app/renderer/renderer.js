@@ -3582,9 +3582,9 @@ function renderCtxRows() {
     const name = document.createElement('div'); name.className = 'cell name'; name.textContent = it.display || it.name; name.title = it.path; row.appendChild(name);
     const type = document.createElement('div'); type.className = 'cell muted'; type.textContent = it.type; row.appendChild(type);
     const loc = document.createElement('div'); loc.className = 'cell muted'; loc.textContent = it.root + ' · ' + it.base; loc.title = it.path; row.appendChild(loc);
-    const st = document.createElement('div'); st.className = 'cell'; st.innerHTML = it.locked ? '<span class="pill off">已锁定</span>' : (it.disabled ? '<span class="pill off">已备份</span>' : '<span class="pill on">启用中</span>'); row.appendChild(st);
+    const st = document.createElement('div'); st.className = 'cell'; st.innerHTML = it.locked ? '<span class="pill locked">已锁定</span>' : (it.disabled ? '<span class="ctx-off-text">已禁用</span>' : '<span class="pill on">启用中</span>'); row.appendChild(st);
     const act = document.createElement('div'); act.className = 'cell act';
-    const b = document.createElement('button'); b.className = 'btn ghost tiny';
+    const b = document.createElement('button'); b.className = 'btn ghost tiny ' + (it.disabled ? 'success' : 'danger');
     b.textContent = it.disabled ? '启用' : '禁用';
     b.title = it.disabled ? '从备份恢复该注册表项' : '导出注册表备份后删除该项';
     b.addEventListener('click', async () => {
@@ -3603,7 +3603,7 @@ function renderCtxRows() {
     });
     act.appendChild(b);
     const lk = document.createElement('button');
-    lk.className = 'btn ghost tiny';
+    lk.className = 'btn ghost tiny ' + (it.locked ? 'success' : 'danger');
     lk.textContent = it.locked ? '解锁' : '锁定';
     lk.title = it.locked ? '解除锁定并尽力恢复注册表' : '锁定：删除该项并记住，被程序写回时自动删除';
     lk.addEventListener('click', async () => {

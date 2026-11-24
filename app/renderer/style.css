@@ -868,3 +868,13 @@ label.inline { display: flex; align-items: center; gap: 4px; }
 #ctxTable .sys-thead { position: sticky; top: 0; z-index: 2; background: var(--card); }
 #ctxRows::-webkit-scrollbar { width: 8px; }
 #ctxRows::-webkit-scrollbar-thumb { background: #cfd6df; border-radius: 4px; }
+
+
+/* 右键菜单语义色 */
+.pill.on { background: #e6f4ea; color: #137333; border: 1px solid #b7e1c1; }
+.pill.locked { background: #fce8e6; color: #c5221f; border: 1px solid #f3b7b3; }
+.ctx-off-text { color: #c5221f; font-size: 11.5px; }
+.btn.ghost.tiny.danger { color: #c5221f; }
+.btn.ghost.tiny.danger:hover { background: #fce8e6; }
+.btn.ghost.tiny.success { color: #137333; }
+.btn.ghost.tiny.success:hover { background: #e6f4ea; }
