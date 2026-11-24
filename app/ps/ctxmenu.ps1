@@ -143,10 +143,16 @@ switch ($Mode) {
             try { $cmd = [string](Get-ItemProperty -LiteralPath (Join-Path $_.PSPath 'command') -Name '' -ErrorAction Stop).'(default)' } catch {}
           }
           $softOff = $false
+          $hiddenBy = ''
           if (-not $isHandler) {
-            foreach ($vn in @('LegacyDisable', 'ProgrammaticAccessOnly')) {
-              try { $null = Get-ItemProperty -LiteralPath $_.PSPath -Name $vn -ErrorAction Stop; $softOff = $true } catch {}
+            foreach ($vn in @('LegacyDisable', 'ProgrammaticAccessOnly', 'HideBasedOnVelocityId', 'Extended')) {
+              try { $null = Get-ItemProperty -LiteralPath $_.PSPath -Name $vn -ErrorAction Stop; $softOff = $true; $hiddenBy = $vn } catch {}
             }
+            try {
+              $null = Get-ItemProperty -LiteralPath $_.PSPath -Name 'HideBasedOnVelocityId' -ErrorAction Stop
+              $softOff = $true
+              if (-not $hiddenBy) { $hiddenBy = 'HideBasedOnVelocityId' }
+            } catch {}
           }
           $isBlocked = $false
           if ($isHandler -and $clsid) { $isBlocked = [bool]$blockedSet[$clsid.ToUpper()] }
@@ -163,7 +169,7 @@ switch ($Mode) {
             clsid = $clsid
             command = $cmd
             disabled = ([bool]$disabled[$keyPath] -or $softOff -or $isBlocked)
-            disabledBy = $(if ($isBlocked) { 'Blocked' } elseif ($softOff) { 'LegacyDisable' } elseif ($disabled[$keyPath]) { '备份' } else { '' })
+            disabledBy = $(if ($isBlocked) { 'Blocked' } elseif ($softOff) { $hiddenBy } elseif ($disabled[$keyPath]) { '备份' } else { '' })
             blocked = $isBlocked
             locked = [bool]$lockedMap[$keyPath]
           })
@@ -255,7 +261,7 @@ switch ($Mode) {
     $keyPath = "$Root\Software\Classes\$Base\$Name"
     $reg = 'Registry::' + ($keyPath -replace '^(HKCU|HKLM)\\', '$1\')
     if (Test-Path -LiteralPath $reg) {
-      foreach ($vn in @('LegacyDisable', 'ProgrammaticAccessOnly')) {
+      foreach ($vn in @('LegacyDisable', 'ProgrammaticAccessOnly', 'HideBasedOnVelocityId', 'Extended')) {
         & reg delete $keyPath /v $vn /f 2>$null | Out-Null
       }
     }
