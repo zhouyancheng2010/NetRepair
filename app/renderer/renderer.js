@@ -3673,3 +3673,36 @@ async function loadPower() {
     box.appendChild(row);
   });
 }
+
+
+function ctxMatched() {
+  const items = state.ctxItems || [];
+  const q = ($('ctxSearch') && $('ctxSearch').value || '').trim().toLowerCase();
+  if (!q) return [];
+  return items.filter(it => ((it.display||'') + ' ' + (it.name||'') + ' ' + (it.base||'') + ' ' + (it.command||'')).toLowerCase().includes(q));
+}
+
+async function batchCtx(enable) {
+  const list = ctxMatched();
+  if (!list.length) { toast('先在搜索框输入关键字（如 FileUpdate），再点批量操作', 'err'); return; }
+  const todo = list.filter(it => enable ? (it.disabled || String(it.display||'').indexOf('[已禁用]') === 0) : !it.disabled);
+  if (!todo.length) { toast(enable ? '匹配项都已启用' : '匹配项都已禁用', 'ok'); return; }
+  if (!window.confirm((enable ? '启用' : '禁用') + ' 匹配的 ' + todo.length + ' 项？\n\n搜索关键字：' + $('ctxSearch').value.trim())) return;
+  let ok = 0, fail = 0;
+  for (const it of todo) {
+    const req = { path: it.path, label: it.display || it.name, clsid: it.clsid || '' };
+    let res;
+    if (!enable) res = await window.api.ctxDisable(req);
+    else if (it.disabledBy === '备份') res = await window.api.ctxEnable(req);
+    else res = await window.api.ctxEnableKey(req);
+    if (res && res.ok) {
+      ok++;
+      it._display = it._display || it.display;
+      it.disabled = !enable;
+      it.display = it.disabled ? ('[已禁用] ' + (it.name || it._display)) : (it._display || it.name);
+    } else fail++;
+  }
+  updateCtxSummary();
+  renderCtxRows();
+  toast((enable ? '已启用 ' : '已禁用 ') + ok + ' 项' + (fail ? ('，失败 ' + fail + ' 项') : ''), fail ? 'err' : 'ok');
+}
