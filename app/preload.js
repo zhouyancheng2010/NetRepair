@@ -113,6 +113,7 @@ contextBridge.exposeInMainWorld('api', {
   powerStatus: () => ipcRenderer.invoke('powerStatus'),
   powerApply: () => ipcRenderer.invoke('powerApply'),
   powerKill: (req) => ipcRenderer.invoke('powerKill', req),
+  ctxBatch: (req) => ipcRenderer.invoke('ctxBatch', req),
   ctxScan: () => ipcRenderer.invoke('ctxScan'),
   ctxDisable: (req) => ipcRenderer.invoke('ctxDisable', req),
   ctxEnable: (req) => ipcRenderer.invoke('ctxEnable', req),

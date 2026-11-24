@@ -1421,6 +1421,13 @@ ipcMain.handle('powerStatus', async () => runPSJson('power.ps1', ['-Mode', 'stat
 ipcMain.handle('powerApply', async () => runPSJson('power.ps1', ['-Mode', 'apply'], false));
 ipcMain.handle('powerKill', async (event, req) => runPSJson('power.ps1', ['-Mode', 'kill', '-ProcId', String((req || {}).pid || 0)], false));
 
+ipcMain.handle('ctxBatch', async (event, req) => {
+  const o = req || {};
+  const paths = (o.paths || []).filter(Boolean);
+  if (!paths.length) return { ok: false, error: '没有要处理的项' };
+  return runPSJson('ctxmenu.ps1', ['-Mode', 'batch', '-Action', String(o.action || 'disable'), '-Paths', paths.join('|')], false);
+});
+
 ipcMain.handle('ctxScan', async () => runPSJson('ctxmenu.ps1', ['-Mode', 'scan'], false));
 
 ipcMain.handle('ctxDisable', async (event, req) => {

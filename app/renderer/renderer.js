@@ -3585,23 +3585,19 @@ async function batchGroup(key, enable) {
   const todo = list.filter(it => enable ? (it.disabled || String(it.display||'').indexOf('[已禁用]') === 0) : !it.disabled);
   if (!todo.length) { toast(enable ? '该组已全部启用' : '该组已全部禁用', 'ok'); return; }
   if (!window.confirm((enable ? '启用' : '禁用') + '分组「' + key + '」的 ' + todo.length + ' 项？')) return;
-  let ok = 0, fail = 0;
-  for (const it of todo) {
-    const req = { path: it.path, label: it.display || it.name, clsid: it.clsid || '' };
-    let res;
-    if (!enable) res = await window.api.ctxDisable(req);
-    else if (it.disabledBy === '备份') res = await window.api.ctxEnable(req);
-    else res = await window.api.ctxEnableKey(req);
-    if (res && res.ok) {
-      ok++;
+  const res = await window.api.ctxBatch({ action: enable ? 'enable' : 'disable', paths: todo.map(x => x.path) });
+  if (res && res.results) {
+    const map = new Map(res.results.map(x => [x.path, x.ok]));
+    todo.forEach(it => {
+      if (!map.get(it.path)) return;
       it._display = it._display || it.display;
       it.disabled = !enable;
       it.display = it.disabled ? ('[已禁用] ' + (it.name || it._display)) : (it._display || it.name);
-    } else fail++;
+    });
   }
   updateCtxSummary();
   renderCtxRows();
-  toast((enable ? '已启用 ' : '已禁用 ') + ok + ' 项' + (fail ? ('，失败 ' + fail + ' 项') : ''), fail ? 'err' : 'ok');
+  toast((enable ? '已启用 ' : '已禁用 ') + ((res && res.okCount) || 0) + ' 项' + ((res && res.failCount) ? ('，失败 ' + res.failCount) : ''), (res && res.failCount) ? 'err' : 'ok');
 }
 
 function renderCtxRows() {
@@ -3624,7 +3620,11 @@ function renderCtxRows() {
       const nm = document.createElement('div'); nm.className = 'cell name'; nm.textContent = '分组：' + gk + '（' + counts[gk] + ' 项）'; head.appendChild(nm);
       const tp = document.createElement('div'); tp.className = 'cell muted'; tp.textContent = '分组'; head.appendChild(tp);
       const lo = document.createElement('div'); lo.className = 'cell muted'; lo.textContent = '—'; head.appendChild(lo);
-      const stt = document.createElement('div'); stt.className = 'cell muted'; stt.textContent = ''; head.appendChild(stt);
+      const members = shown.filter(x => ctxGroupKey(x) === gk);
+      const offN = members.filter(x => x.disabled || String(x.display||'').indexOf('[已禁用]') === 0).length;
+      const stt = document.createElement('div'); stt.className = 'cell';
+      stt.innerHTML = offN === members.length ? '<span class="ctx-off-text">已禁用</span>' : (offN === 0 ? '<span class="pill on">启用中</span>' : '<span class="ctx-off-text">部分禁用</span>');
+      head.appendChild(stt);
       const act = document.createElement('div'); act.className = 'cell act';
       const off = document.createElement('button'); off.className = 'btn ghost tiny danger'; off.textContent = '关闭分组';
       off.addEventListener('click', () => batchGroup(gk, false)); act.appendChild(off);
@@ -3739,25 +3739,21 @@ function ctxMatched() {
 
 async function batchCtx(enable) {
   const list = ctxMatched();
-  if (!list.length) { toast('先在搜索框输入关键字（如 FileUpdate），再点批量操作', 'err'); return; }
+  if (!list.length) { toast('先在搜索框输入关键字，再点批量操作', 'err'); return; }
   const todo = list.filter(it => enable ? (it.disabled || String(it.display||'').indexOf('[已禁用]') === 0) : !it.disabled);
   if (!todo.length) { toast(enable ? '匹配项都已启用' : '匹配项都已禁用', 'ok'); return; }
-  if (!window.confirm((enable ? '启用' : '禁用') + ' 匹配的 ' + todo.length + ' 项？\n\n搜索关键字：' + $('ctxSearch').value.trim())) return;
-  let ok = 0, fail = 0;
-  for (const it of todo) {
-    const req = { path: it.path, label: it.display || it.name, clsid: it.clsid || '' };
-    let res;
-    if (!enable) res = await window.api.ctxDisable(req);
-    else if (it.disabledBy === '备份') res = await window.api.ctxEnable(req);
-    else res = await window.api.ctxEnableKey(req);
-    if (res && res.ok) {
-      ok++;
+  if (!window.confirm((enable ? '启用' : '禁用') + ' 匹配的 ' + todo.length + ' 项？')) return;
+  const res = await window.api.ctxBatch({ action: enable ? 'enable' : 'disable', paths: todo.map(x => x.path) });
+  if (res && res.results) {
+    const map = new Map(res.results.map(x => [x.path, x.ok]));
+    todo.forEach(it => {
+      if (!map.get(it.path)) return;
       it._display = it._display || it.display;
       it.disabled = !enable;
       it.display = it.disabled ? ('[已禁用] ' + (it.name || it._display)) : (it._display || it.name);
-    } else fail++;
+    });
   }
   updateCtxSummary();
   renderCtxRows();
-  toast((enable ? '已启用 ' : '已禁用 ') + ok + ' 项' + (fail ? ('，失败 ' + fail + ' 项') : ''), fail ? 'err' : 'ok');
+  toast((enable ? '已启用 ' : '已禁用 ') + ((res && res.okCount) || 0) + ' 项' + ((res && res.failCount) ? ('，失败 ' + res.failCount) : ''), (res && res.failCount) ? 'err' : 'ok');
 }

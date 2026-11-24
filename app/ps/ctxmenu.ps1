@@ -1,12 +1,14 @@
 ﻿param(
-  [ValidateSet('scan', 'disable', 'enable', 'restore', 'backups', 'lock', 'unlock', 'lockkey', 'unlockkey', 'recheck', 'enablekey')]
+  [ValidateSet('scan', 'disable', 'enable', 'restore', 'backups', 'lock', 'unlock', 'lockkey', 'unlockkey', 'recheck', 'enablekey', 'batch')]
   [string]$Mode = 'scan',
   [string]$Root = '',
   [string]$Base = '',
   [string]$Name = '',
   [string]$Out = '',
   [string]$Clsid = '',
-  [string]$Label = ''
+  [string]$Label = '',
+  [string]$Action = '',
+  [string]$Paths = ''
 )
 $ErrorActionPreference = 'Continue'
 
@@ -359,6 +361,50 @@ switch ($Mode) {
       }
     }
     Emit @{ ok = $true; back = $reappeared; relocked = $relocked; locks = @(Get-Locks).Count }
+  }
+
+  'batch' {
+    $results = @()
+    $okN = 0; $failN = 0
+    foreach ($p in ($Paths -split '\|')) {
+      if (-not $p) { continue }
+      $rel = $p -replace '^(HKCU|HKLM)\\Software\\Classes\\', ''
+      $root = ($p -split '\\')[0]
+      $name = ($rel -split '\\')[-1]
+      $base = ($rel -split '\\')[0..(($rel -split '\\').Count - 2)] -join '\'
+      $keyPath = "$root\Software\Classes\$base\$name"
+      $reg = 'Registry::' + ($keyPath -replace '^(HKCU|HKLM)\\', '$1\')
+      $safe = ($keyPath -replace '[\\/:*?"<>|]', '_')
+      $regFile = Join-Path $backupDir ($safe + '.reg')
+      $done = $false
+      if ($Action -eq 'disable') {
+        if (Test-Path -LiteralPath $reg) {
+          & reg export $keyPath $regFile /y 2>$null | Out-Null
+          & reg delete $keyPath /f 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            $list = @(Get-Backups)
+            if (-not ($list | Where-Object { $_.path -eq $keyPath })) {
+              $list += [pscustomobject]@{ path = $keyPath; file = $regFile; at = (Get-Date).ToString('s') }
+              Save-Backups $list
+            }
+            $done = $true
+          }
+        } else { $done = $true }
+      } else {
+        if (Test-Path -LiteralPath $reg) {
+          foreach ($vn in @('LegacyDisable', 'ProgrammaticAccessOnly', 'HideBasedOnVelocityId', 'Extended')) {
+            & reg delete $keyPath /v $vn /f 2>$null | Out-Null
+          }
+          $done = $true
+        } elseif (Test-Path $regFile) {
+          & reg import $regFile 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) { $done = $true }
+        }
+      }
+      if ($done) { $okN++ } else { $failN++ }
+      $results += [pscustomobject]@{ path = $keyPath; ok = $done }
+    }
+    Emit @{ ok = ($failN -eq 0); okCount = $okN; failCount = $failN; results = @($results) }
   }
 
   'backups' {
