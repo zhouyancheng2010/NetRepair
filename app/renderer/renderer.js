@@ -3543,7 +3543,7 @@ async function loadCtxMenu(keepScroll) {
   if (!r || !r.ok) { box.innerHTML = '<div class="empty-tip">读取失败：' + ((r && r.error) || '') + '</div>'; return; }
   const items = r.items || [];
   state.ctxItems = items;
-  const offN = items.filter(x => x.disabled).length;
+  const offN = items.filter(x => x.disabled || String(x.display||'').indexOf('[已禁用]') === 0).length;
   const lockN = items.filter(x => x.locked).length;
   if ($('ctxSummary')) $('ctxSummary').textContent = '共 ' + items.length + ' 项 · 已禁用 ' + offN + ' · 已锁定 ' + lockN;
   state.ctxItems = items;
@@ -3553,7 +3553,7 @@ async function loadCtxMenu(keepScroll) {
 
 function updateCtxSummary() {
   const items = state.ctxItems || [];
-  const offN = items.filter(x => x.disabled).length;
+  const offN = items.filter(x => x.disabled || String(x.display||'').indexOf('[已禁用]') === 0).length;
   const lockN = items.filter(x => x.locked).length;
   if ($('ctxSummary')) $('ctxSummary').textContent = '共 ' + items.length + ' 项 · 已禁用 ' + offN + ' · 已锁定 ' + lockN;
 }
@@ -3561,7 +3561,7 @@ function updateCtxSummary() {
 function reorderCtx() {
   const items = state.ctxItems || [];
   items.sort((a, b) => {
-    const rank = (x) => (x.disabled ? 0 : (x.locked ? 1 : 2));
+    const rank = (x) => ((x.disabled || String(x.display||'').indexOf('[已禁用]') === 0) ? 0 : (x.locked ? 1 : 2));
     const d = rank(a) - rank(b);
     if (d) return d;
     return String(a.display || '').localeCompare(String(b.display || ''), 'zh');
@@ -3582,15 +3582,16 @@ function renderCtxRows() {
     const name = document.createElement('div'); name.className = 'cell name'; name.textContent = it.display || it.name; name.title = it.path; row.appendChild(name);
     const type = document.createElement('div'); type.className = 'cell muted'; type.textContent = it.type; row.appendChild(type);
     const loc = document.createElement('div'); loc.className = 'cell muted'; loc.textContent = it.root + ' · ' + it.base; loc.title = it.path; row.appendChild(loc);
-    const st = document.createElement('div'); st.className = 'cell'; st.innerHTML = it.locked ? '<span class="pill locked">已锁定</span>' : (it.disabled ? '<span class="ctx-off-text">已禁用</span>' : '<span class="pill on">启用中</span>'); row.appendChild(st);
+    const off = !!(it.disabled || String(it.display || '').indexOf('[已禁用]') === 0);
+    const st = document.createElement('div'); st.className = 'cell'; st.innerHTML = it.locked ? '<span class="pill locked">已锁定</span>' : (off ? '<span class="ctx-off-text">已禁用</span>' : '<span class="pill on">启用中</span>'); row.appendChild(st);
     const act = document.createElement('div'); act.className = 'cell act';
     const b = document.createElement('button'); b.className = 'btn ghost tiny ' + (it.disabled ? 'success' : 'danger');
-    b.textContent = it.disabled ? '启用' : '禁用';
+    b.textContent = off ? '启用' : '禁用';
     b.title = it.disabled ? '从备份恢复该注册表项' : '导出注册表备份后删除该项';
     b.addEventListener('click', async () => {
-      if (!it.disabled && !window.confirm('禁用「' + (it.display || it.name) + '」？\n\n会先导出注册表备份，可随时恢复。')) return;
+      if (!off && !window.confirm('禁用「' + (it.display || it.name) + '」？\n\n会先导出注册表备份，可随时恢复。')) return;
       const req = { path: it.path };
-      const wasDisabled = !!it.disabled;
+      const wasDisabled = !!off;
       const res = wasDisabled ? await window.api.ctxEnable(req) : await window.api.ctxDisable(req);
       if (res && res.ok) {
         it._display = it._display || it.display;

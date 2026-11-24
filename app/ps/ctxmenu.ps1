@@ -160,7 +160,7 @@ switch ($Mode) {
       if ($parts.Count -lt 4) { continue }
       $root = $parts[0]
       $name = $parts[-1]
-      $base = ($parts[2..($parts.Count - 2)] -join '\\')
+      $base = ($parts[3..($parts.Count - 2)] -join '\\')
       [void]$rows.Add([pscustomobject]@{
         root = $root; base = $base; name = $name; path = $bp
         display = ('[已禁用] ' + $name); type = '命令'; clsid = ''
