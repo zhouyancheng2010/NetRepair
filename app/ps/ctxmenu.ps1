@@ -173,6 +173,37 @@ switch ($Mode) {
             blocked = $isBlocked
             locked = [bool]$lockedMap[$keyPath]
           })
+          if (-not $isHandler) {
+            $subShell = Join-Path $_.PSPath 'shell'
+            if (Test-Path -LiteralPath $subShell) {
+              $parentName = $_.PSChildName
+              Get-ChildItem -LiteralPath $subShell -ErrorAction SilentlyContinue | ForEach-Object {
+                $cName = $_.PSChildName
+                $cPath = "$keyPath\shell\$cName"
+                $cOff = $false
+                $cBy = ''
+                foreach ($vn in @('LegacyDisable', 'ProgrammaticAccessOnly', 'HideBasedOnVelocityId')) {
+                  try { $null = Get-ItemProperty -LiteralPath $_.PSPath -Name $vn -ErrorAction Stop; $cOff = $true; if (-not $cBy) { $cBy = $vn } } catch {}
+                }
+                $cDisp = Resolve-Display $_.PSPath ''
+                if (-not $cDisp) { $cDisp = Get-Display $_.PSPath }
+                [void]$rows.Add([pscustomobject]@{
+                  root = $root
+                  base = "$base\$parentName\shell"
+                  name = $cName
+                  path = $cPath
+                  display = $(if ($cBy) { '[已隐藏] ' + $cDisp } else { $cDisp })
+                  type = '子菜单'
+                  clsid = ''
+                  command = ''
+                  disabled = $cOff
+                  disabledBy = $cBy
+                  blocked = $false
+                  locked = $false
+                })
+              }
+            }
+          }
         }
       }
     }
