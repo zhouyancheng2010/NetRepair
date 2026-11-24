@@ -3569,6 +3569,41 @@ function reorderCtx() {
   });
 }
 
+function ctxGroupKey(it) {
+  const strip = (s) => String(s || '').replace(/(Download|Portable|optimized|\d+)$/i, '');
+  const d = String(it.display || '');
+  const m = d.match(/^([A-Za-z][A-Za-z0-9_\-]{3,})/);
+  if (m) { const k = strip(m[1]); if (k.length >= 4) return k; }
+  const n = String(it.name || '');
+  const m2 = n.match(/^([A-Za-z][A-Za-z0-9_\-]{3,})/);
+  if (m2) { const k = strip(m2[1]); if (k.length >= 4) return k; }
+  return '';
+}
+
+async function batchGroup(key, enable) {
+  const list = (state.ctxItems || []).filter(it => ctxGroupKey(it) === key);
+  const todo = list.filter(it => enable ? (it.disabled || String(it.display||'').indexOf('[已禁用]') === 0) : !it.disabled);
+  if (!todo.length) { toast(enable ? '该组已全部启用' : '该组已全部禁用', 'ok'); return; }
+  if (!window.confirm((enable ? '启用' : '禁用') + '分组「' + key + '」的 ' + todo.length + ' 项？')) return;
+  let ok = 0, fail = 0;
+  for (const it of todo) {
+    const req = { path: it.path, label: it.display || it.name, clsid: it.clsid || '' };
+    let res;
+    if (!enable) res = await window.api.ctxDisable(req);
+    else if (it.disabledBy === '备份') res = await window.api.ctxEnable(req);
+    else res = await window.api.ctxEnableKey(req);
+    if (res && res.ok) {
+      ok++;
+      it._display = it._display || it.display;
+      it.disabled = !enable;
+      it.display = it.disabled ? ('[已禁用] ' + (it.name || it._display)) : (it._display || it.name);
+    } else fail++;
+  }
+  updateCtxSummary();
+  renderCtxRows();
+  toast((enable ? '已启用 ' : '已禁用 ') + ok + ' 项' + (fail ? ('，失败 ' + fail + ' 项') : ''), fail ? 'err' : 'ok');
+}
+
 function renderCtxRows() {
   const box = $('ctxRows');
   if (!box) return;
@@ -3578,7 +3613,27 @@ function renderCtxRows() {
   const shown = q ? items.filter(it => ((it.display||'') + ' ' + (it.name||'') + ' ' + (it.base||'') + ' ' + (it.root||'') + ' ' + (it.command||'') + ' ' + (it.clsid||'')).toLowerCase().includes(q)) : items;
   box.innerHTML = '';
   if (!shown.length) { box.innerHTML = '<div class="empty-tip">没有匹配的条目</div>'; return; }
+  const counts = {};
+  shown.forEach(it => { const k = ctxGroupKey(it); if (k) counts[k] = (counts[k] || 0) + 1; });
+  let lastGroup = null;
   shown.forEach(it => {
+    const gk = ctxGroupKey(it);
+    if (gk && counts[gk] >= 2 && gk !== lastGroup) {
+      lastGroup = gk;
+      const head = document.createElement('div'); head.className = 'sys-row ctx group-head';
+      const nm = document.createElement('div'); nm.className = 'cell name'; nm.textContent = '分组：' + gk + '（' + counts[gk] + ' 项）'; head.appendChild(nm);
+      const tp = document.createElement('div'); tp.className = 'cell muted'; tp.textContent = '分组'; head.appendChild(tp);
+      const lo = document.createElement('div'); lo.className = 'cell muted'; lo.textContent = '—'; head.appendChild(lo);
+      const stt = document.createElement('div'); stt.className = 'cell muted'; stt.textContent = ''; head.appendChild(stt);
+      const act = document.createElement('div'); act.className = 'cell act';
+      const off = document.createElement('button'); off.className = 'btn ghost tiny danger'; off.textContent = '关闭分组';
+      off.addEventListener('click', () => batchGroup(gk, false)); act.appendChild(off);
+      const on = document.createElement('button'); on.className = 'btn ghost tiny success'; on.textContent = '打开分组';
+      on.addEventListener('click', () => batchGroup(gk, true)); act.appendChild(on);
+      head.appendChild(act);
+      box.appendChild(head);
+    }
+    if (!gk || counts[gk] < 2) lastGroup = null;
     const row = document.createElement('div'); row.className = 'sys-row ctx';
     const name = document.createElement('div'); name.className = 'cell name'; name.textContent = it.display || it.name; name.title = it.path; row.appendChild(name);
     const type = document.createElement('div'); type.className = 'cell muted'; type.textContent = it.type; row.appendChild(type);
