@@ -1,5 +1,5 @@
 ﻿param(
-  [ValidateSet('scan', 'disable', 'enable', 'restore', 'backups', 'lock', 'unlock', 'lockkey', 'unlockkey', 'recheck')]
+  [ValidateSet('scan', 'disable', 'enable', 'restore', 'backups', 'lock', 'unlock', 'lockkey', 'unlockkey', 'recheck', 'enablekey')]
   [string]$Mode = 'scan',
   [string]$Root = '',
   [string]$Base = '',
@@ -117,6 +117,13 @@ switch ($Mode) {
   'scan' {
     $disabled = @{}
     foreach ($b in (Get-Backups)) { $disabled[[string]$b.path] = $true }
+    $blockedSet = @{}
+    try {
+      $bk = 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked'
+      if (Test-Path $bk) {
+        (Get-Item $bk).GetValueNames() | ForEach-Object { $blockedSet[$_.ToUpper()] = $true }
+      }
+    } catch {}
     $lockedMap = @{}
     foreach ($l in (Get-Locks)) { $lockedMap[[string]$l.path] = $true }
     $rows = New-Object System.Collections.ArrayList
@@ -135,6 +142,14 @@ switch ($Mode) {
           if (-not $isHandler) {
             try { $cmd = [string](Get-ItemProperty -LiteralPath (Join-Path $_.PSPath 'command') -Name '' -ErrorAction Stop).'(default)' } catch {}
           }
+          $softOff = $false
+          if (-not $isHandler) {
+            foreach ($vn in @('LegacyDisable', 'ProgrammaticAccessOnly')) {
+              try { $null = Get-ItemProperty -LiteralPath $_.PSPath -Name $vn -ErrorAction Stop; $softOff = $true } catch {}
+            }
+          }
+          $isBlocked = $false
+          if ($isHandler -and $clsid) { $isBlocked = [bool]$blockedSet[$clsid.ToUpper()] }
           $disp = Resolve-Display $_.PSPath $clsid
           if (-not $disp) { $disp = Get-Display $_.PSPath }
           if ($_.PSChildName -eq 'EPP' -or $clsid -eq '{09A47860-11B0-4DA5-AFA5-26D86198A780}') { $disp = '使用 Microsoft Defender 扫描…（EPP）' }
@@ -147,7 +162,9 @@ switch ($Mode) {
             type = $(if ($isHandler) { 'shell扩展' } else { '命令' })
             clsid = $clsid
             command = $cmd
-            disabled = [bool]$disabled[$keyPath]
+            disabled = ([bool]$disabled[$keyPath] -or $softOff -or $isBlocked)
+            disabledBy = $(if ($isBlocked) { 'Blocked' } elseif ($softOff) { 'LegacyDisable' } elseif ($disabled[$keyPath]) { '备份' } else { '' })
+            blocked = $isBlocked
             locked = [bool]$lockedMap[$keyPath]
           })
         }
@@ -231,6 +248,18 @@ switch ($Mode) {
       & reg add $bk /v $Clsid /t REG_SZ /d $Label /f | Out-Null
     }
     Emit @{ ok = $true; path = $keyPath; locked = $true }
+  }
+
+  'enablekey' {
+    if (-not $Root -or -not $Base -or -not $Name) { throw '缺少 Root/Base/Name' }
+    $keyPath = "$Root\Software\Classes\$Base\$Name"
+    $reg = 'Registry::' + ($keyPath -replace '^(HKCU|HKLM)\\', '$1\')
+    if (Test-Path -LiteralPath $reg) {
+      foreach ($vn in @('LegacyDisable', 'ProgrammaticAccessOnly')) {
+        & reg delete $keyPath /v $vn /f 2>$null | Out-Null
+      }
+    }
+    Emit @{ ok = $true; path = $keyPath; enabled = $true }
   }
 
   'unlockkey' {

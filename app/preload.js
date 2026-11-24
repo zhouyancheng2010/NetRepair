@@ -120,6 +120,7 @@ contextBridge.exposeInMainWorld('api', {
   ctxLock: (req) => ipcRenderer.invoke('ctxLock', req),
   ctxUnlock: (req) => ipcRenderer.invoke('ctxUnlock', req),
   ctxRecheck: () => ipcRenderer.invoke('ctxRecheck'),
+  ctxEnableKey: (req) => ipcRenderer.invoke('ctxEnableKey', req),
   ctxLockKey: (req) => ipcRenderer.invoke('ctxLockKey', req),
   ctxUnlockKey: (req) => ipcRenderer.invoke('ctxUnlockKey', req),
   rsaCompareSignature: (req) => ipcRenderer.invoke('rsaCompareSignature', req),

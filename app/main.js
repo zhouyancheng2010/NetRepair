@@ -1454,6 +1454,16 @@ ipcMain.handle('ctxUnlock', async (event, req) => {
   return runPSJson('ctxmenu.ps1', ['-Mode', 'unlock', '-Clsid', clsid], true);
 });
 
+ipcMain.handle('ctxEnableKey', async (event, req) => {
+  const o = req || {};
+  const parts = String(o.path || '').split('\\');
+  const root = parts[0];
+  const name = parts[parts.length - 1];
+  const base = parts.slice(3, -1).join('\\');
+  if (!root || !base || !name) return { ok: false, error: '路径不完整' };
+  return runPSJson('ctxmenu.ps1', ['-Mode', 'enablekey', '-Root', root, '-Base', base, '-Name', name], false);
+});
+
 ipcMain.handle('ctxRecheck', async () => runPSJson('ctxmenu.ps1', ['-Mode', 'recheck'], false));
 
 ipcMain.handle('ctxLockKey', async (event, req) => {
