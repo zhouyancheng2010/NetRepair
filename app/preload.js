@@ -112,6 +112,7 @@ contextBridge.exposeInMainWorld('api', {
   rsaInspect: (req) => ipcRenderer.invoke('rsaInspect', req),
   qaStatus: () => ipcRenderer.invoke('qaStatus'),
   qaBackup: () => ipcRenderer.invoke('qaBackup'),
+  qaAutoTask: (req) => ipcRenderer.invoke('qaAutoTask', req),
   qaRestore: (req) => ipcRenderer.invoke('qaRestore', req),
   powerStatus: () => ipcRenderer.invoke('powerStatus'),
   powerApply: () => ipcRenderer.invoke('powerApply'),

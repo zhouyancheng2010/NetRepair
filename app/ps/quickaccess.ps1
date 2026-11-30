@@ -1,8 +1,9 @@
 ﻿param(
-  [ValidateSet('status', 'backup', 'restore', 'list')]
+  [ValidateSet('status', 'backup', 'restore', 'list', 'autotask')]
   [string]$Mode = 'status',
   [string]$Name = '',
-  [string]$Out = ''
+  [string]$Out = '',
+  [switch]$Enable
 )
 $ErrorActionPreference = 'Continue'
 
@@ -14,6 +15,8 @@ function Emit($obj) {
 $srcDir = Join-Path $env:APPDATA 'Microsoft\Windows\Recent\AutomaticDestinations'
 $srcFile = Join-Path $srcDir 'f01b4d95cf55d32a.automaticDestinations-ms'
 $bakDir = Join-Path $env:APPDATA 'safe-center\quickaccess'
+$mirrorDir = 'D:\Backup\QuickAccess'
+$taskName = 'SafeCenter-QuickAccessBackup'
 if (-not (Test-Path $bakDir)) { New-Item -ItemType Directory -Path $bakDir -Force | Out-Null }
 
 function Get-Backups {
@@ -28,6 +31,12 @@ function Save-Backup([string]$tag) {
   $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss')
   $dest = Join-Path $bakDir ("{0}-{1}.automaticDestinations-ms" -f $tag, $stamp)
   Copy-Item $srcFile $dest -Force
+  if (Test-Path 'D:\') {
+    if (-not (Test-Path $mirrorDir)) { New-Item -ItemType Directory -Path $mirrorDir -Force | Out-Null }
+    Copy-Item $dest (Join-Path $mirrorDir (Split-Path $dest -Leaf)) -Force
+    Get-ChildItem $mirrorDir -Filter '*.automaticDestinations-ms' | Sort-Object LastWriteTime -Descending |
+      Select-Object -Skip 20 | Remove-Item -Force -ErrorAction SilentlyContinue
+  }
   Get-ChildItem $bakDir -Filter '*.automaticDestinations-ms' | Sort-Object LastWriteTime -Descending |
     Select-Object -Skip 20 | Remove-Item -Force -ErrorAction SilentlyContinue
   return $dest
@@ -43,8 +52,11 @@ switch ($Mode) {
       $crashes = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddDays(-7) } -ErrorAction SilentlyContinue |
         Where-Object { $_.ProviderName -match 'Application Error|Application Hang' -and $_.Message -match 'explorer' }).Count
     } catch {}
+    $auto = $false
+    try { $auto = $null -ne (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) } catch {}
     Emit @{
       ok = $true
+      autoTask = $auto
       exists = $exists
       path = $srcFile
       size = $(if ($fi) { $fi.Length } else { 0 })
@@ -52,6 +64,7 @@ switch ($Mode) {
       backups = @(Get-Backups)
       backupCount = @(Get-Backups).Count
       explorerCrashes = $crashes
+      mirrorDir = $mirrorDir
     }
   }
 
@@ -70,6 +83,35 @@ switch ($Mode) {
     Copy-Item $file $srcFile -Force
     Start-Process explorer.exe
     Emit @{ ok = $true; restored = $Name; safety = $safety }
+  }
+
+  'autotask' {
+    $wrapper = Join-Path $bakDir 'auto-backup.ps1'
+    if ($Enable) {
+      $content = @'
+$src = Join-Path $env:APPDATA 'Microsoft\Windows\Recent\AutomaticDestinations\f01b4d95cf55d32a.automaticDestinations-ms'
+$bak = Join-Path $env:APPDATA 'safe-center\quickaccess'
+if (-not (Test-Path $bak)) { New-Item -ItemType Directory -Path $bak -Force | Out-Null }
+if (Test-Path $src) {
+  $dest = Join-Path $bak ('auto-' + (Get-Date).ToString('yyyyMMdd-HHmmss') + '.automaticDestinations-ms')
+  Copy-Item $src $dest -Force
+  if (Test-Path 'D:\') {
+    $m = 'D:\Backup\QuickAccess'
+    if (-not (Test-Path $m)) { New-Item -ItemType Directory -Path $m -Force | Out-Null }
+    Copy-Item $dest (Join-Path $m (Split-Path $dest -Leaf)) -Force
+  }
+  Get-ChildItem $bak -Filter '*.automaticDestinations-ms' | Sort-Object LastWriteTime -Descending | Select-Object -Skip 20 | Remove-Item -Force -ErrorAction SilentlyContinue
+}
+'@
+      $content | Out-File -FilePath $wrapper -Encoding utf8
+      $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -File "' + $wrapper + '"')
+      $trigger = New-ScheduledTaskTrigger -Daily -At '10:00'
+      Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Description '安全卫士：每天备份快速访问固定项' -Force | Out-Null
+      Emit @{ ok = $true; enabled = $true; task = $taskName; wrapper = $wrapper }
+    } else {
+      Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+      Emit @{ ok = $true; enabled = $false }
+    }
   }
 
   'list' {
