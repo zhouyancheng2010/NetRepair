@@ -40,7 +40,7 @@ function switchView(name) {
   state.view = name;
   document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.view === name));
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
-  const titles = { network: '网络修复', nm: '网络管理', clean: '垃圾清理', big: '大文件', bsod: '蓝屏修复', audit: '安全检查', sys: '系统', share: '共享', users: '用户', power: '电源与唤醒', cred: '凭据', settings: '设置' };
+  const titles = { network: '网络修复', nm: '网络管理', clean: '垃圾清理', big: '大文件', bsod: '蓝屏修复', audit: '安全检查', sys: '系统', share: '共享', users: '用户', power: '电源与唤醒', quickaccess: '快速访问', cred: '凭据', settings: '设置' };
   $('pageTitle').textContent = titles[name] || '';
 
   if (name === 'clean' && !state.clean && !state.cleanBusy) loadClean();
@@ -52,6 +52,7 @@ function switchView(name) {
   if (name === 'sys') initSysView();
   if (name === 'share') initShareView();
   if (name === 'power') loadPower();
+  if (name === 'quickaccess') loadQa();
   if (name === 'users') initUsersView();
   if (name === 'cred') initCredView();
   if (name === 'snapshot') initSnapshotView();
@@ -3755,4 +3756,43 @@ async function batchCtx(enable) {
   updateCtxSummary();
   renderCtxRows();
   toast((enable ? '已启用 ' : '已禁用 ') + ((res && res.okCount) || 0) + ' 项' + ((res && res.failCount) ? ('，失败 ' + res.failCount) : ''), (res && res.failCount) ? 'err' : 'ok');
+}
+
+
+let __qaDir = '';
+
+async function loadQa() {
+  const cards = $('qaCards'), box = $('qaRows');
+  if (!cards || !box) return;
+  cards.innerHTML = '<div class="power-card"><b>读取中…</b><span class="v">—</span></div>';
+  box.innerHTML = '';
+  const r = await window.api.qaStatus();
+  if (!r || !r.ok) { cards.innerHTML = '<div class="power-card warn"><b>读取失败</b><span class="v">' + ((r && r.error) || '') + '</span></div>'; return; }
+  __qaDir = (r.path || '').replace(/[\\/][^\\/]+$/, '');
+  const size = r.size ? (r.size / 1024).toFixed(0) + ' KB' : '—';
+  const card = (label, value, cls) => '<div class="power-card ' + (cls || '') + '"><b>' + label + '</b><span class="v">' + value + '</span></div>';
+  cards.innerHTML =
+    card('固定项文件', r.exists ? '存在' : '不存在', r.exists ? 'ok' : 'warn') +
+    card('文件大小', size, 'ok') +
+    card('最后写入', r.mtime || '—', 'ok') +
+    card('备份数量', String(r.backupCount || 0), (r.backupCount || 0) > 0 ? 'ok' : 'warn') +
+    card('Explorer 异常(7天)', String(r.explorerCrashes || 0), (r.explorerCrashes || 0) ? 'warn' : 'ok');
+  const list = r.backups || [];
+  if (!list.length) { box.innerHTML = '<div class="empty-tip">还没有备份，点右上角「立即备份」</div>'; return; }
+  list.forEach(b => {
+    const row = document.createElement('div'); row.className = 'sys-row qa';
+    const nm = document.createElement('div'); nm.className = 'cell name'; nm.textContent = b.name; nm.title = b.name; row.appendChild(nm);
+    const sz = document.createElement('div'); sz.className = 'cell muted'; sz.textContent = (b.size / 1024).toFixed(0) + ' KB'; row.appendChild(sz);
+    const tm = document.createElement('div'); tm.className = 'cell muted'; tm.textContent = b.time; row.appendChild(tm);
+    const act = document.createElement('div'); act.className = 'cell act';
+    const btn = document.createElement('button'); btn.className = 'btn ghost tiny success'; btn.textContent = '恢复';
+    btn.addEventListener('click', async () => {
+      if (!window.confirm('用该备份恢复快速访问固定项？\n\n会先备份当前状态，然后重启资源管理器。')) return;
+      const res = await window.api.qaRestore({ name: b.name });
+      toast(res && res.ok ? '已恢复，资源管理器已重启' : ('恢复失败：' + ((res && res.error) || '')), res && res.ok ? 'ok' : 'err');
+      setTimeout(loadQa, 1500);
+    });
+    act.appendChild(btn); row.appendChild(act);
+    box.appendChild(row);
+  });
 }

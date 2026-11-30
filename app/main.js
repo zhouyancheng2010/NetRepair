@@ -1417,6 +1417,10 @@ ipcMain.handle('printerAction', async (event, req) => {
   return r;
 });
 
+ipcMain.handle('qaStatus', async () => runPSJson('quickaccess.ps1', ['-Mode', 'status'], false));
+ipcMain.handle('qaBackup', async () => runPSJson('quickaccess.ps1', ['-Mode', 'backup'], false));
+ipcMain.handle('qaRestore', async (event, req) => runPSJson('quickaccess.ps1', ['-Mode', 'restore', '-Name', String((req || {}).name || '')], false));
+
 ipcMain.handle('powerStatus', async () => runPSJson('power.ps1', ['-Mode', 'status'], false));
 ipcMain.handle('powerApply', async () => runPSJson('power.ps1', ['-Mode', 'apply'], false));
 ipcMain.handle('powerKill', async (event, req) => runPSJson('power.ps1', ['-Mode', 'kill', '-ProcId', String((req || {}).pid || 0)], false));

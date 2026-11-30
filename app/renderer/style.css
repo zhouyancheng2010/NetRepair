@@ -893,3 +893,7 @@ label.inline { display: flex; align-items: center; gap: 4px; }
 
 .sys-row.ctx.group-head { background: #f5f7fa; font-weight: 600; }
 .sys-row.ctx.group-head .cell { font-size: 12px; }
+
+.sys-thead.qa, .sys-row.qa { grid-template-columns: minmax(240px,2fr) 90px 170px 110px; }
+#qaRows { flex: 1; min-height: 0; overflow-y: auto; }
+#qaTable .sys-thead { position: sticky; top: 0; z-index: 2; background: var(--card); }

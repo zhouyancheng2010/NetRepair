@@ -108,6 +108,7 @@
           </svg>
           <span>快照</span>
         </button>
+      <button class="nav-item" data-view="quickaccess"><span class="ico">★</span><span>快速访问</span></button>
       <button class="nav-item" data-view="power"><span class="ico">⏻</span><span>电源与唤醒</span></button>
       <button class="nav-item" data-view="startup">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
@@ -142,7 +143,7 @@
       </nav>
 
       <div class="rail-foot">
-        <span class="pill subtle" id="verPill">v2.4.67</span>
+        <span class="pill subtle" id="verPill">v2.4.68</span>
       </div>
     </aside>
 
@@ -638,6 +639,22 @@
 
         <!-- ============ 启动项 ============ -->
 
+    <section class="view" id="view-quickaccess">
+      <div class="view-head">
+        <div><p class="sub">备份/恢复资源管理器「快速访问」的固定项；Explorer 被强杀或更新后丢失时可一键找回</p></div>
+        <div class="head-actions">
+          <button class="btn ghost small" id="btnQaRefresh">刷新</button>
+          <button class="btn small" id="btnQaBackup">立即备份</button>
+          <button class="btn ghost small" id="btnQaFolder">打开备份目录</button>
+        </div>
+      </div>
+      <div class="power-cards" id="qaCards"></div>
+      <div class="sys-table" id="qaTable">
+        <div class="sys-thead qa"><span>备份文件</span><span>大小</span><span>备份时间</span><span class="act-col">操作</span></div>
+        <div id="qaRows"></div>
+      </div>
+    </section>
+
     <section class="view" id="view-power">
       <div class="view-head">
         <div><p class="sub">检查谁在阻止熄屏/睡眠，并可一键修复电源超时与屏保锁屏</p></div>
@@ -908,7 +925,7 @@
             <div class="set-group">
               <div class="set-group-title">关于</div>
               <div class="about-grid">
-                <div class="about-item"><span>版本</span><b id="aboutVer">2.4.67</b></div>
+                <div class="about-item"><span>版本</span><b id="aboutVer">2.4.68</b></div>
                 <div class="about-item"><span>构建时间</span><b id="aboutBuild">—</b></div>
                 <div class="about-item"><span>核心</span><b>Native C++ (Win32)</b></div>
                 <div class="about-item"><span>后端</span><b id="aboutCore">检测中…</b></div>
