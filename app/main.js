@@ -1459,9 +1459,20 @@ function qaStatusFast() {
 }
 
 const powerCache = { data: null, ts: 0, refreshing: false };
+function decodeConsole(buf) {
+  try {
+    if (typeof buf === 'string') return buf;
+    return new TextDecoder('gbk').decode(buf);
+  } catch (e) {
+    try { return Buffer.from(buf).toString('utf8'); } catch (e2) { return ''; }
+  }
+}
 function runCmd(file, args) {
   return new Promise((resolve) => {
-    execFile(file, args, { windowsHide: true, timeout: 20000 }, (err, stdout) => resolve(stdout || ''));
+    // Windows 中文控制台输出为 GBK，必须按 buffer 接收后显式解码，否则中文变乱码
+    execFile(file, args, { windowsHide: true, timeout: 20000, encoding: 'buffer' }, (err, stdout) => {
+      resolve(decodeConsole(stdout || Buffer.alloc(0)));
+    });
   });
 }
 function parseRequests(txt) {
@@ -1493,7 +1504,10 @@ async function refreshPower() {
       runCmd('reg', ['query', 'HKCU\\Control Panel\\Desktop'])
     ]);
     const items = parseRequests(req);
-    const num = (s) => { const m = String(s).match(/0x([0-9A-Fa-f]+)/); return m ? parseInt(m[1], 16) : -1; };
+    const pickAc = (s) => {
+      const m = String(s).match(/当前交流电源设置索引:\s*0x([0-9A-Fa-f]+)/);
+      return m ? parseInt(m[1], 16) : -1;
+    };
     const ssActive = /ScreenSaveActive\s+REG_SZ\s+(\d+)/.exec(reg);
     const ssTime = /ScreenSaveTimeOut\s+REG_SZ\s+(\d+)/.exec(reg);
     powerCache.data = {
@@ -1501,8 +1515,8 @@ async function refreshPower() {
       items, total: items.length,
       displayBlockers: items.filter(x => x.kind === 'DISPLAY').length,
       systemBlockers: items.filter(x => x.kind === 'SYSTEM').length,
-      monitorTimeout: num(vid),
-      sleepTimeout: num(slp),
+      monitorTimeout: pickAc(vid),
+      sleepTimeout: pickAc(slp),
       screenSaverActive: ssActive ? parseInt(ssActive[1], 10) : 0,
       screenSaverTimeout: ssTime ? parseInt(ssTime[1], 10) : 0,
       wakeTimers: 0
