@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, shell, Tray, Menu, nativeImage, screen, dialog, Notification, clipboard, webContents } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { execFile } = require('child_process');
 const os = require('os');
 const http = require('http');
 const { spawn, spawnSync } = require('child_process');
@@ -1417,7 +1418,99 @@ ipcMain.handle('printerAction', async (event, req) => {
   return r;
 });
 
-ipcMain.handle('qaStatus', async () => runPSJson('quickaccess.ps1', ['-Mode', 'status'], false));
+
+/* ---------------- 快速访问 / 电源：Node 直读 + 缓存（避免 PowerShell 冷启动） ---------------- */
+function qaDir() { return path.join(app.getPath('appData'), 'safe-center', 'quickaccess'); }
+function qaSrcFile() { return path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Recent', 'AutomaticDestinations', 'f01b4d95cf55d32a.automaticDestinations-ms'); }
+function qaCfg() { return path.join(qaDir(), 'config.json'); }
+function fmtTime(d) { return d.toISOString().replace('T', ' ').slice(0, 19); }
+
+function qaStatusFast() {
+  const dir = qaDir();
+  let mirror = 'D:\\Backup\\QuickAccess';
+  try {
+    const c = JSON.parse(fs.readFileSync(qaCfg(), 'utf8').replace(/^\uFEFF/, ''));
+    if (c && c.mirror) mirror = String(c.mirror);
+  } catch (e) {}
+  let backups = [];
+  try {
+    backups = fs.readdirSync(dir)
+      .filter(f => f.endsWith('.automaticDestinations-ms'))
+      .map(f => { const st = fs.statSync(path.join(dir, f)); return { name: f, size: st.size, time: fmtTime(st.mtime) }; })
+      .sort((a, b) => b.time.localeCompare(a.time));
+  } catch (e) {}
+  let exists = false, size = 0, mtime = '';
+  try { const st = fs.statSync(qaSrcFile()); exists = true; size = st.size; mtime = fmtTime(st.mtime); } catch (e) {}
+  const auto = fs.existsSync(path.join(dir, 'autotask.on'));
+  return { ok: true, exists, path: qaSrcFile(), size, mtime, backups, backupCount: backups.length, autoTask: auto, mirrorDir: mirror, explorerCrashes: 0 };
+}
+
+const powerCache = { data: null, ts: 0, refreshing: false };
+function runCmd(file, args) {
+  return new Promise((resolve) => {
+    execFile(file, args, { windowsHide: true, timeout: 20000 }, (err, stdout) => resolve(stdout || ''));
+  });
+}
+function parseRequests(txt) {
+  const items = [];
+  let section = '';
+  let last = null;
+  for (const raw of String(txt).split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const sec = line.match(/^(DISPLAY|SYSTEM|AWAYMODE|执行|PERFBOOST|ACTIVELOCKSCREEN):$/);
+    if (sec) { section = sec[1]; last = null; continue; }
+    if (line === '无。' || line === 'None.') continue;
+    const proc = line.match(/^\[PROCESS\]\s*(.+)$/);
+    const drv = line.match(/^\[DRIVER\]\s*(.+)$/);
+    if (proc) { last = { kind: section, type: '进程', name: path.basename(proc[1]), path: proc[1], reason: '', pid: 0 }; items.push(last); continue; }
+    if (drv) { last = { kind: section, type: '驱动', name: drv[1], path: '', reason: '', pid: 0 }; items.push(last); continue; }
+    if (last && !last.reason) last.reason = line;
+  }
+  return items;
+}
+async function refreshPower() {
+  if (powerCache.refreshing) return;
+  powerCache.refreshing = true;
+  try {
+    const [req, vid, slp, reg] = await Promise.all([
+      runCmd('powercfg', ['/requests']),
+      runCmd('powercfg', ['/q', 'SCHEME_CURRENT', 'SUB_VIDEO', 'VIDEOIDLE']),
+      runCmd('powercfg', ['/q', 'SCHEME_CURRENT', 'SUB_SLEEP', 'STANDBYIDLE']),
+      runCmd('reg', ['query', 'HKCU\\Control Panel\\Desktop'])
+    ]);
+    const items = parseRequests(req);
+    const num = (s) => { const m = String(s).match(/0x([0-9A-Fa-f]+)/); return m ? parseInt(m[1], 16) : -1; };
+    const ssActive = /ScreenSaveActive\s+REG_SZ\s+(\d+)/.exec(reg);
+    const ssTime = /ScreenSaveTimeOut\s+REG_SZ\s+(\d+)/.exec(reg);
+    powerCache.data = {
+      ok: true,
+      items, total: items.length,
+      displayBlockers: items.filter(x => x.kind === 'DISPLAY').length,
+      systemBlockers: items.filter(x => x.kind === 'SYSTEM').length,
+      monitorTimeout: num(vid),
+      sleepTimeout: num(slp),
+      screenSaverActive: ssActive ? parseInt(ssActive[1], 10) : 0,
+      screenSaverTimeout: ssTime ? parseInt(ssTime[1], 10) : 0,
+      wakeTimers: 0
+    };
+    powerCache.ts = Date.now();
+  } finally {
+    powerCache.refreshing = false;
+  }
+}
+
+ipcMain.handle('qaStatus', async () => qaStatusFast());
+
+ipcMain.handle('powerStatus', async () => {
+  if (!powerCache.data) {
+    refreshPower();
+    return { ok: true, refreshing: true, items: [], total: 0, monitorTimeout: -1, sleepTimeout: -1, screenSaverActive: 0, screenSaverTimeout: 0, displayBlockers: 0, systemBlockers: 0 };
+  }
+  if (Date.now() - powerCache.ts > 30000) refreshPower();
+  return Object.assign({}, powerCache.data, { refreshing: powerCache.refreshing });
+});
+
 ipcMain.handle('qaBackup', async () => runPSJson('quickaccess.ps1', ['-Mode', 'backup'], false));
 ipcMain.handle('qaImportRestore', async () => {
   const r = await dialog.showOpenDialog(win, {
@@ -1460,11 +1553,18 @@ ipcMain.handle('qaSetMirror', async (event, req) => {
 ipcMain.handle('qaAutoTask', async (event, req) => {
   const enable = !!(req || {}).enable;
   const args = enable ? ['-Mode', 'autotask', '-Enable'] : ['-Mode', 'autotask'];
-  return runPSJson('quickaccess.ps1', args, false);
+  const res = await runPSJson('quickaccess.ps1', args, false);
+  try {
+    const flag = path.join(qaDir(), 'autotask.on');
+    if (res && res.ok) {
+      if (enable) fs.writeFileSync(flag, new Date().toISOString(), 'utf8');
+      else { try { fs.unlinkSync(flag); } catch (e) {} }
+    }
+  } catch (e) {}
+  return res;
 });
 ipcMain.handle('qaRestore', async (event, req) => runPSJson('quickaccess.ps1', ['-Mode', 'restore', '-Name', String((req || {}).name || '')], false));
 
-ipcMain.handle('powerStatus', async () => runPSJson('power.ps1', ['-Mode', 'status'], false));
 ipcMain.handle('powerApply', async () => runPSJson('power.ps1', ['-Mode', 'apply'], false));
 ipcMain.handle('powerKill', async (event, req) => runPSJson('power.ps1', ['-Mode', 'kill', '-ProcId', String((req || {}).pid || 0)], false));
 

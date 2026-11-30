@@ -3736,6 +3736,7 @@ function renderCtxRows() {
     row.appendChild(act);
     box.appendChild(row);
   });
+  if (r.refreshing) setTimeout(loadPower, 1500);
 }
 
 
@@ -3755,6 +3756,11 @@ async function loadPower() {
     card('屏保锁屏', r.screenSaverActive ? fmt(r.screenSaverTimeout) : '未启用', r.screenSaverActive ? 'ok' : 'warn') +
     card('阻止项', (r.total || 0) + ' 个', (r.displayBlockers || r.systemBlockers) ? 'warn' : 'ok');
   const items = r.items || [];
+  if (r.refreshing && !items.length) {
+    box.innerHTML = '<div class="empty-tip">正在后台读取 powercfg（约 2 秒），稍自动刷新…</div>';
+    setTimeout(loadPower, 1500);
+    return;
+  }
   if (!items.length) { box.innerHTML = '<div class="empty-tip">没有程序在阻止熄屏或睡眠</div>'; return; }
   items.forEach(it => {
     const row = document.createElement('div'); row.className = 'sys-row power';

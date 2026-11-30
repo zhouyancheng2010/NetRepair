@@ -88,7 +88,7 @@ Get-Process -Name 安全卫士 -ErrorAction SilentlyContinue | Stop-Process -For
 $summary.L3 = @{ ok = $uiOk; startupReady = $ready; report = 'ui-report.json' }
 $qaMs = 99999; $powerMs = 99999
 try { $uiObj = Get-Content $uiJson -Raw -Encoding UTF8 | ConvertFrom-Json; $qaMs = [int]$uiObj.interact.qaStatusMs; $powerMs = [int]$uiObj.interact.powerStatusMs } catch {}
-$l5ok = ($ready -and $startupMs -le 10000 -and $mem -gt 0 -and $mem -le 1500 -and $cpuPct -ge 0 -and $cpuPct -le 3 -and $qaMs -le 10000 -and $powerMs -le 10000)
+$l5ok = ($ready -and $startupMs -le 5000 -and $mem -gt 0 -and $mem -le 1500 -and $cpuPct -ge 0 -and $cpuPct -le 3 -and $qaMs -le 1000 -and $powerMs -le 1000)
 $summary.L5 = @{ startupMs = $startupMs; memoryMB = $mem; idleCpuPct = $cpuPct; qaStatusMs = $qaMs; powerStatusMs = $powerMs; ok = $l5ok }
 
 # ---------- L6 发布/回滚 ----------
