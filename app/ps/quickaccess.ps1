@@ -36,9 +36,15 @@ function Save-Backup([string]$tag) {
     Copy-Item $dest (Join-Path $mirrorDir (Split-Path $dest -Leaf)) -Force
     Get-ChildItem $mirrorDir -Filter '*.automaticDestinations-ms' | Sort-Object LastWriteTime -Descending |
       Select-Object -Skip 20 | Remove-Item -Force -ErrorAction SilentlyContinue
+    Get-ChildItem $mirrorDir -Filter '*.automaticDestinations-ms' |
+      Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-30) } |
+      Remove-Item -Force -ErrorAction SilentlyContinue
   }
   Get-ChildItem $bakDir -Filter '*.automaticDestinations-ms' | Sort-Object LastWriteTime -Descending |
     Select-Object -Skip 20 | Remove-Item -Force -ErrorAction SilentlyContinue
+  Get-ChildItem $bakDir -Filter '*.automaticDestinations-ms' |
+    Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-30) } |
+    Remove-Item -Force -ErrorAction SilentlyContinue
   return $dest
 }
 
@@ -101,6 +107,14 @@ if (Test-Path $src) {
     Copy-Item $dest (Join-Path $m (Split-Path $dest -Leaf)) -Force
   }
   Get-ChildItem $bak -Filter '*.automaticDestinations-ms' | Sort-Object LastWriteTime -Descending | Select-Object -Skip 20 | Remove-Item -Force -ErrorAction SilentlyContinue
+  Get-ChildItem $bak -Filter '*.automaticDestinations-ms' | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-30) } | Remove-Item -Force -ErrorAction SilentlyContinue
+  if (Test-Path 'D:\') {
+    $m2 = 'D:\Backup\QuickAccess'
+    if (Test-Path $m2) {
+      Get-ChildItem $m2 -Filter '*.automaticDestinations-ms' | Sort-Object LastWriteTime -Descending | Select-Object -Skip 20 | Remove-Item -Force -ErrorAction SilentlyContinue
+      Get-ChildItem $m2 -Filter '*.automaticDestinations-ms' | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-30) } | Remove-Item -Force -ErrorAction SilentlyContinue
+    }
+  }
 }
 '@
       $content | Out-File -FilePath $wrapper -Encoding utf8
