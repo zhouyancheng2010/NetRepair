@@ -644,6 +644,33 @@ async function saveSetting(key, value) {
 
 /* ---------------- 启动 ---------------- */
 function bindEvents() {
+  const qaBind = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
+  qaBind('btnQaRefresh', 'click', () => loadQa());
+  qaBind('btnQaBackup', 'click', async () => {
+    const res = await window.api.qaBackup();
+    toast(res && res.ok ? '已备份固定项' : ('备份失败：' + ((res && res.error) || '')), res && res.ok ? 'ok' : 'err');
+    loadQa();
+  });
+  qaBind('chkQaAuto', 'change', async () => {
+    const on = $('chkQaAuto').checked;
+    const res = await window.api.qaAutoTask({ enable: on });
+    if (res && res.ok) toast(on ? '已开启每天 10:00 自动备份' : '已关闭自动备份', 'ok');
+    else { toast('设置失败：' + ((res && res.error) || ''), 'err'); $('chkQaAuto').checked = !on; }
+  });
+  qaBind('btnQaMirrorSave', 'click', async () => {
+    const path = ($('qaMirrorInput').value || '').trim();
+    if (!path) { toast('请输入镜像目录', 'err'); return; }
+    const res = await window.api.qaSetMirror({ path });
+    toast(res && res.ok ? '已保存镜像目录：' + path : ('保存失败：' + ((res && res.error) || '')), res && res.ok ? 'ok' : 'err');
+    if (res && res.ok) loadQa();
+  });
+  qaBind('btnQaFolder', 'click', async () => {
+    const dir = window.__qaMirrorDir || '';
+    if (!dir) { toast('还没有镜像目录', 'err'); return; }
+    try { await window.api.openPath(dir); toast('已打开：' + dir, 'ok'); }
+    catch (e) { toast('打开失败：' + e.message, 'err'); }
+  });
+
   document.querySelectorAll('.nav-item').forEach(btn => {
     btn.addEventListener('click', () => switchView(btn.dataset.view));
   });
@@ -3796,6 +3823,7 @@ async function loadQa() {
     card('备份数量', String(r.backupCount || 0), (r.backupCount || 0) > 0 ? 'ok' : 'warn') +
     card('Explorer 异常(7天)', String(r.explorerCrashes || 0), (r.explorerCrashes || 0) ? 'warn' : 'ok');
   if ($('chkQaAuto')) $('chkQaAuto').checked = !!r.autoTask;
+  window.__qaMirrorDir = r.mirrorDir || '';
   if ($('qaMirrorInput')) $('qaMirrorInput').value = r.mirrorDir || '';
   const list = r.backups || [];
   if (!list.length) { box.innerHTML = '<div class="empty-tip">还没有备份，点右上角「立即备份」</div>'; return; }
