@@ -25,3 +25,7 @@ desktop.ini
 
 dist-msi-test/
 dist-installer-alt-*/
+
+# 构建产物（归档不提交，走 Release）
+*.zip
+*.msi
