@@ -1,5 +1,6 @@
 ﻿param(
-  [string]$Version = '2.4.86'
+  [string]$Version = '2.4.86',
+  [switch]$SkipPortable
 )
 $ErrorActionPreference = 'Stop'
 $repo = 'zhouyancheng2010/NetRepair'
@@ -52,4 +53,27 @@ foreach ($f in $files) {
   $sw.Stop()
   Write-Host ("  完成 {0}s -> {1}" -f [int]$sw.Elapsed.TotalSeconds, $resp.browser_download_url)
 }
+# 3) 便携包：压缩后上传（大文件用 curl 更稳）
+if (-not $SkipPortable) {
+  $portableDir = Join-Path $root ("dist\安全卫士-" + $Version + "-win32-x64")
+  $zip = Join-Path $root ("dist-installer\SafeCenter-" + $Version + "-Portable.zip")
+  if (Test-Path $portableDir) {
+    if (Test-Path $zip) { Remove-Item $zip -Force }
+    Write-Host "压缩便携包（约 1-2 分钟）..."
+    Compress-Archive -Path (Join-Path $portableDir '*') -DestinationPath $zip -CompressionLevel Optimal
+    $zipName = "SafeCenter-$Version-Portable.zip"
+    $zipUri = "https://uploads.github.com/repos/$repo/releases/$($existing.id)/assets?name=$zipName"
+    Write-Host ("上传 {0} ({1:N1} MB) ..." -f $zipName, ((Get-Item $zip).Length / 1MB))
+    $sw2 = [Diagnostics.Stopwatch]::StartNew()
+    & curl.exe -sS -X POST -H ("Authorization: token " + $token) -H "Content-Type: application/octet-stream" -H "User-Agent: NetRepair-Build" --data-binary "@$zip" -m 2400 $zipUri -o "$env:TEMP\nr-asset.json"
+    $sw2.Stop()
+    $j2 = $null
+    try { $j2 = Get-Content "$env:TEMP\nr-asset.json" -Raw | ConvertFrom-Json } catch {}
+    if ($j2 -and $j2.browser_download_url) { Write-Host ("  完成 {0}s -> {1}" -f [int]$sw2.Elapsed.TotalSeconds, $j2.browser_download_url) }
+    else { Write-Host "  便携包上传失败，请检查网络后重试" -ForegroundColor Yellow }
+  } else {
+    Write-Host "跳过便携包（不存在 $portableDir）"
+  }
+}
+
 Write-Host "ALL DONE"
