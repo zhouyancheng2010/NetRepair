@@ -893,6 +893,23 @@ document.addEventListener('DOMContentLoaded', boot);
 // 为什么不用 -webkit-app-region: drag 铺满内容区：实测嵌套 drag 会让卡片里的
 // 按钮命中 HTCAPTION，点击被当成"拖动窗口"而失效。这里改成主进程跟随光标移窗，
 // 交互（点击 / 输入 / 下拉 / 滚动 / hover）完全不受影响。
+function isOnScrollbar(e) {
+  const el = e.target;
+  if (!el || !el.getBoundingClientRect) return false;
+  const st = window.getComputedStyle(el);
+  const vAuto = /(auto|scroll|overlay)/.test(st.overflowY);
+  const hAuto = /(auto|scroll|overlay)/.test(st.overflowX);
+  if (!vAuto && !hAuto) return false;
+  const rect = el.getBoundingClientRect();
+  const x = e.clientX - rect.left - (el.clientLeft || 0);
+  const y = e.clientY - rect.top - (el.clientTop || 0);
+  const vBar = el.offsetWidth - el.clientWidth - (el.clientLeft || 0) * 2;
+  const hBar = el.offsetHeight - el.clientHeight - (el.clientTop || 0) * 2;
+  if (vAuto && vBar > 0 && x >= el.clientWidth) return true;
+  if (hAuto && hBar > 0 && y >= el.clientHeight) return true;
+  return false;
+}
+
 function initWindowDrag() {
   const NO_DRAG = [
     'canvas', '.scrollbar',
@@ -903,6 +920,7 @@ function initWindowDrag() {
 
   const start = (e) => {
     if (e.button !== 0 || dragging) return;
+    if (isOnScrollbar(e)) return;
     const t = e.target;
     if (t && t.closest && t.closest(NO_DRAG)) return;
     dragging = true;
