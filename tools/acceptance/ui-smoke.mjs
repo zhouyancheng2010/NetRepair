@@ -75,6 +75,29 @@ try {
   interact.powerStatusMs = await ev(`(async () => { const t=Date.now(); await window.api.powerStatus(); return Date.now()-t; })()`);
 } catch (e) { interact.error = e.message.slice(0, 200); }
 
+// 预取后：切换 → 内容出现 的耗时
+let viewSwitch = [];
+try {
+  await sleep(4500);
+  const cases = [
+    { view: 'users', sel: '#userRows' },
+    { view: 'startup', sel: '#startupRows' },
+    { view: 'cred', sel: '#credRows' }
+  ];
+  for (const c of cases) {
+    const t0 = Date.now();
+    await ev(`switchView('${c.view}'); 1`);
+    let ok = false;
+    for (let i = 0; i < 20; i++) {
+      const n = await ev(`(document.querySelector('${c.sel}') || {children:[]}).children.length`);
+      if (n > 0) { ok = true; break; }
+      await sleep(100);
+    }
+    viewSwitch.push({ view: c.view, ms: Date.now() - t0, ok });
+  }
+} catch (e) { viewSwitch.push({ error: e.message.slice(0, 120) }); }
+interact.viewSwitch = viewSwitch;
+
 fs.writeFileSync(out, JSON.stringify({ ok: exceptions.length === 0, views: results, controls, interact, exceptions }, null, 2));
 ws.close();
 process.exit(0);

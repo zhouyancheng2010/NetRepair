@@ -1,0 +1,40 @@
+﻿✔ GB/T 32918.5 签名向量可被验签 (29.9378ms)
+✔ verifyDigest 直接校验含 ZA 的摘要 (81.5552ms)
+✔ sign→verify 往返：含中文的消息 (23.7016ms)
+✔ sign→verify 往返：空消息 (34.1864ms)
+✔ sign→verify 往返：长文本 (35.0066ms)
+✔ 篡改 message / 签名 / 公钥均验签失败 (45.301ms)
+✔ verify 接受 Buffer / hex / base64 / Uint8Array 签名形式 (79.5066ms)
+✔ userId 参与 ZA 计算，默认与自定义互不通用 (46.0971ms)
+✔ sign 的 publicKey 选项：匹配时可用，不匹配或非法时抛中文错误 (48.8616ms)
+✔ 非法签名（空、长度错误、r/s 越界）返回 false (0.5684ms)
+✔ 非法公钥：非曲线点返回 false，长度/格式错误抛中文错误 (26.3709ms)
+✔ 参数格式错误抛中文 Error（私钥 / message / userId） (0.4513ms)
+✔ 同一消息的两次签名不同，但都能通过验签 (29.3748ms)
+✔ GB/T 32907-2016 单块加密/解密向量 (7.2568ms)
+✔ 单块接口接受 Uint8Array，且不修改输入 (0.336ms)
+✔ GB/T 32907-2016 1,000,000 次迭代向量 (2009.9274ms)
+✔ CBC + PKCS#7 对非整块数据往返一致 (0.5578ms)
+✔ CBC 链接规则正确（首块 = E(明文首块 XOR IV)） (0.238ms)
+✔ CBC 更换 IV 会改变密文，但都可正确解密 (0.2444ms)
+✔ CBC + padding=none 支持整块数据 (0.1721ms)
+✔ PKCS#7 在整块、空数据和填充边界上的行为 (0.2994ms)
+✔ ECB + PKCS#7 对非整块数据往返一致 (0.2213ms)
+✔ ECB + padding=none 支持整块数据及多块独立加密 (0.244ms)
+✔ PKCS#7 非法填充会抛出中文错误 (0.5642ms)
+✔ key/block 长度错误会抛出中文错误 (0.2412ms)
+✔ iv 长度错误会抛出中文错误 (0.4664ms)
+✔ padding=none 时非整块数据会抛出中文错误 (0.2646ms)
+✔ 密文长度不是 16 的倍数时（pkcs7）会抛出中文错误 (0.1248ms)
+✔ 非法 padding 选项会抛出中文错误 (0.1667ms)
+✔ data 类型错误会抛出中文错误 (0.2232ms)
+✔ CBC/ECB 返回值均为 Buffer (0.3429ms)
+ℹ tests 123
+ℹ suites 0
+ℹ pass 123
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3556.6963
+

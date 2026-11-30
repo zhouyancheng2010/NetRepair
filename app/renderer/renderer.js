@@ -899,6 +899,14 @@ function bindEvents() {
   });
 }
 
+async function prefetchPeripheral() {
+  const jobs = [];
+  try { if (!userState.data) jobs.push(loadUsers()); } catch (e) {}
+  try { if (!startupState.data) jobs.push(loadStartup()); } catch (e) {}
+  try { if (!credState.data) jobs.push(loadCreds()); } catch (e) {}
+  await Promise.allSettled(jobs);
+}
+
 async function boot() {
   try { bindEvents(); } catch (e) { console.error('bindEvents failed', e); }
   initWindowDrag();
@@ -908,6 +916,8 @@ async function boot() {
   const hash = (location.hash || '').replace('#', '');
   const startView = ['network', 'nm', 'clean', 'big', 'bsod', 'audit', 'sys', 'share', 'users', 'cred', 'snapshot', 'startup', 'cap', 'crypt', 'settings'].includes(hash) ? hash : 'network';
   switchView(startView);
+
+  setTimeout(() => { try { prefetchPeripheral(); } catch (e) {} }, 1500);
 
   if (state.settings.autoScan) {
     setTimeout(() => { try { scanNet(); } catch (e) {} }, 900);

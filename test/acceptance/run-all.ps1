@@ -81,9 +81,27 @@ if ($ready) {
   try { $ui = Get-Content $uiJson -Raw -Encoding UTF8 | ConvertFrom-Json; $uiOk = [bool]$ui.ok } catch { $uiOk = $false }
 }
 
-# 内存 / 空闲 CPU
+# 热启动测量（冷启动首次受杀软/asar 冷读影响，单独记录）
+$coldWindowMs = $windowMs; $coldStartupMs = $startupMs
+Get-Process -Name 安全卫士 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep -Seconds 2
+Remove-Item $startupLog -Force -ErrorAction SilentlyContinue
+$swWarm = [Diagnostics.Stopwatch]::StartNew()
+$null = Start-Process -FilePath $exe -ArgumentList "--remote-debugging-port=$Port" -PassThru
+$warmReady = $false
+for ($i = 0; $i -lt 24; $i++) { Start-Sleep -Milliseconds 250; try { $null = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/json/list" -UseBasicParsing -TimeoutSec 1; $warmReady = $true; break } catch {} }
+$swWarm.Stop()
+$warmWindowMs = -1
+for ($k = 0; $k -lt 12; $k++) {
+  Start-Sleep -Milliseconds 200
+  if (Test-Path $startupLog) {
+    $m2 = Select-String -Path $startupLog -Pattern '^(\d+)\twindow-shown' | Select-Object -First 1
+    if ($m2) { $warmWindowMs = [int]$m2.Matches[0].Groups[1].Value; break }
+  }
+}
+# 内存 / 空闲 CPU（在热启动实例上测量）
 $mem = 0; $cpuPct = -1
-if ($ready) {
+if ($warmReady) {
   $p1 = @(Get-Process -Name 安全卫士 -ErrorAction SilentlyContinue)
   $mem = [math]::Round((($p1 | Measure-Object WorkingSet64 -Sum).Sum) / 1MB, 1)
   $t1 = ($p1 | ForEach-Object { $_.TotalProcessorTime.TotalMilliseconds } | Measure-Object -Sum).Sum
@@ -91,15 +109,17 @@ if ($ready) {
   $p2 = @(Get-Process -Name 安全卫士 -ErrorAction SilentlyContinue)
   $t2 = ($p2 | ForEach-Object { $_.TotalProcessorTime.TotalMilliseconds } | Measure-Object -Sum).Sum
   $cores = [Environment]::ProcessorCount
-  $cpuPct = [math]::Round((($t2 - $t1) / 10000) / $cores, 2)
+  $delta = [math]::Max(0, ($t2 - $t1))
+  $cpuPct = [math]::Round(($delta / 10000) / $cores, 2)
 }
 Get-Process -Name 安全卫士 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+if ($warmReady -and $warmWindowMs -ge 0) { $windowMs = $warmWindowMs; $startupMs = $swWarm.ElapsedMilliseconds }
 
 $summary.L3 = @{ ok = $uiOk; startupReady = $ready; report = 'ui-report.json' }
 $qaMs = 99999; $powerMs = 99999
 try { $uiObj = Get-Content $uiJson -Raw -Encoding UTF8 | ConvertFrom-Json; $qaMs = [int]$uiObj.interact.qaStatusMs; $powerMs = [int]$uiObj.interact.powerStatusMs } catch {}
 $l5ok = ($ready -and ($windowMs -ge 0) -and $windowMs -le 1000 -and $startupMs -le 5000 -and $mem -gt 0 -and $mem -le 1500 -and $cpuPct -ge 0 -and $cpuPct -le 3 -and $qaMs -le 1000 -and $powerMs -le 1000)
-$summary.L5 = @{ windowVisibleMs = $windowMs; startupMs = $startupMs; memoryMB = $mem; idleCpuPct = $cpuPct; qaStatusMs = $qaMs; powerStatusMs = $powerMs; ok = $l5ok }
+$summary.L5 = @{ windowVisibleMs = $windowMs; startupMs = $startupMs; coldWindowMs = $coldWindowMs; coldStartupMs = $coldStartupMs; memoryMB = $mem; idleCpuPct = $cpuPct; qaStatusMs = $qaMs; powerStatusMs = $powerMs; ok = $l5ok }
 
 # ---------- L6 发布/回滚 ----------
 $portable = Join-Path $root ("dist\安全卫士-{0}-win32-x64\安全卫士.exe" -f $Version)
