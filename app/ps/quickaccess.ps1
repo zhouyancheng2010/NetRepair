@@ -1,9 +1,10 @@
 ﻿param(
-  [ValidateSet('status', 'backup', 'restore', 'list', 'autotask')]
+  [ValidateSet('status', 'backup', 'restore', 'list', 'autotask', 'setmirror')]
   [string]$Mode = 'status',
   [string]$Name = '',
   [string]$Out = '',
-  [switch]$Enable
+  [switch]$Enable,
+  [string]$Mirror = ''
 )
 $ErrorActionPreference = 'Continue'
 
@@ -15,7 +16,18 @@ function Emit($obj) {
 $srcDir = Join-Path $env:APPDATA 'Microsoft\Windows\Recent\AutomaticDestinations'
 $srcFile = Join-Path $srcDir 'f01b4d95cf55d32a.automaticDestinations-ms'
 $bakDir = Join-Path $env:APPDATA 'safe-center\quickaccess'
-$mirrorDir = 'D:\Backup\QuickAccess'
+$cfgFile = Join-Path $env:APPDATA 'safe-center\quickaccess\config.json'
+function Get-Mirror {
+  $def = 'D:\Backup\QuickAccess'
+  try {
+    if (Test-Path $cfgFile) {
+      $c = Get-Content $cfgFile -Raw -Encoding UTF8 | ConvertFrom-Json
+      if ($c.mirror) { return [string]$c.mirror }
+    }
+  } catch {}
+  return $def
+}
+$mirrorDir = Get-Mirror
 $taskName = 'SafeCenter-QuickAccessBackup'
 if (-not (Test-Path $bakDir)) { New-Item -ItemType Directory -Path $bakDir -Force | Out-Null }
 
@@ -101,16 +113,20 @@ if (-not (Test-Path $bak)) { New-Item -ItemType Directory -Path $bak -Force | Ou
 if (Test-Path $src) {
   $dest = Join-Path $bak ('auto-' + (Get-Date).ToString('yyyyMMdd-HHmmss') + '.automaticDestinations-ms')
   Copy-Item $src $dest -Force
-  if (Test-Path 'D:\') {
-    $m = 'D:\Backup\QuickAccess'
+  $m = 'D:\Backup\QuickAccess'
+  try {
+    $cf = Join-Path $env:APPDATA 'safe-center\quickaccess\config.json'
+    if (Test-Path $cf) { $c = Get-Content $cf -Raw -Encoding UTF8 | ConvertFrom-Json; if ($c.mirror) { $m = [string]$c.mirror } }
+  } catch {}
+  if ($m -and (Test-Path (Split-Path $m -Qualifier) + '\')) {
     if (-not (Test-Path $m)) { New-Item -ItemType Directory -Path $m -Force | Out-Null }
     Copy-Item $dest (Join-Path $m (Split-Path $dest -Leaf)) -Force
   }
   Get-ChildItem $bak -Filter '*.automaticDestinations-ms' | Sort-Object LastWriteTime -Descending | Select-Object -Skip 20 | Remove-Item -Force -ErrorAction SilentlyContinue
   Get-ChildItem $bak -Filter '*.automaticDestinations-ms' | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-30) } | Remove-Item -Force -ErrorAction SilentlyContinue
-  if (Test-Path 'D:\') {
-    $m2 = 'D:\Backup\QuickAccess'
-    if (Test-Path $m2) {
+  {
+    $m2 = $m
+    if ($m2 -and (Test-Path $m2)) {
       Get-ChildItem $m2 -Filter '*.automaticDestinations-ms' | Sort-Object LastWriteTime -Descending | Select-Object -Skip 20 | Remove-Item -Force -ErrorAction SilentlyContinue
       Get-ChildItem $m2 -Filter '*.automaticDestinations-ms' | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-30) } | Remove-Item -Force -ErrorAction SilentlyContinue
     }
@@ -126,6 +142,13 @@ if (Test-Path $src) {
       Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
       Emit @{ ok = $true; enabled = $false }
     }
+  }
+
+  'setmirror' {
+    if (-not $Mirror) { throw '缺少路径' }
+    $obj = @{ mirror = $Mirror }
+    ($obj | ConvertTo-Json) | Out-File -FilePath $cfgFile -Encoding utf8
+    Emit @{ ok = $true; mirror = $Mirror }
   }
 
   'list' {

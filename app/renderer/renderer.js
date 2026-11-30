@@ -3778,6 +3778,7 @@ async function loadQa() {
     card('备份数量', String(r.backupCount || 0), (r.backupCount || 0) > 0 ? 'ok' : 'warn') +
     card('Explorer 异常(7天)', String(r.explorerCrashes || 0), (r.explorerCrashes || 0) ? 'warn' : 'ok');
   if ($('chkQaAuto')) $('chkQaAuto').checked = !!r.autoTask;
+  if ($('qaMirrorInput')) $('qaMirrorInput').value = r.mirrorDir || '';
   const list = r.backups || [];
   if (!list.length) { box.innerHTML = '<div class="empty-tip">还没有备份，点右上角「立即备份」</div>'; return; }
   list.forEach(b => {

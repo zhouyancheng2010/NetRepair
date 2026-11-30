@@ -1419,6 +1419,12 @@ ipcMain.handle('printerAction', async (event, req) => {
 
 ipcMain.handle('qaStatus', async () => runPSJson('quickaccess.ps1', ['-Mode', 'status'], false));
 ipcMain.handle('qaBackup', async () => runPSJson('quickaccess.ps1', ['-Mode', 'backup'], false));
+ipcMain.handle('qaSetMirror', async (event, req) => {
+  const path = String((req || {}).path || '').trim();
+  if (!path) return { ok: false, error: '路径不能为空' };
+  return runPSJson('quickaccess.ps1', ['-Mode', 'setmirror', '-Mirror', path], false);
+});
+
 ipcMain.handle('qaAutoTask', async (event, req) => {
   const enable = !!(req || {}).enable;
   const args = enable ? ['-Mode', 'autotask', '-Enable'] : ['-Mode', 'autotask'];
