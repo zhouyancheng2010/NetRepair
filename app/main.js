@@ -1419,6 +1419,38 @@ ipcMain.handle('printerAction', async (event, req) => {
 
 ipcMain.handle('qaStatus', async () => runPSJson('quickaccess.ps1', ['-Mode', 'status'], false));
 ipcMain.handle('qaBackup', async () => runPSJson('quickaccess.ps1', ['-Mode', 'backup'], false));
+ipcMain.handle('qaImportRestore', async () => {
+  const r = await dialog.showOpenDialog(win, {
+    title: '选择快速访问备份文件',
+    properties: ['openFile'],
+    filters: [
+      { name: '快速访问备份', extensions: ['automaticDestinations-ms', 'ms'] },
+      { name: '所有文件', extensions: ['*'] }
+    ]
+  });
+  if (r.canceled || !r.filePaths.length) return { ok: false, cancelled: true };
+  const file = r.filePaths[0];
+  const res = await runPSJson('quickaccess.ps1', ['-Mode', 'restorefile', '-File', file], false);
+  return Object.assign({ file }, res || {});
+});
+
+ipcMain.handle('qaOpenDir', async () => {
+  let dir = 'D:\\Backup\\QuickAccess';
+  try {
+    const cfg = path.join(app.getPath('appData'), 'safe-center', 'quickaccess', 'config.json');
+    if (fs.existsSync(cfg)) {
+      const c = JSON.parse(fs.readFileSync(cfg, 'utf8').replace(/^\uFEFF/, ''));
+      if (c && c.mirror) dir = String(c.mirror);
+    }
+  } catch (e) {}
+  try {
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    const err = await shell.openPath(dir);
+    if (err) return { ok: false, error: err, dir };
+    return { ok: true, dir };
+  } catch (e) { return { ok: false, error: e.message, dir }; }
+});
+
 ipcMain.handle('qaSetMirror', async (event, req) => {
   const path = String((req || {}).path || '').trim();
   if (!path) return { ok: false, error: '路径不能为空' };

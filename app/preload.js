@@ -114,6 +114,8 @@ contextBridge.exposeInMainWorld('api', {
   qaBackup: () => ipcRenderer.invoke('qaBackup'),
   qaAutoTask: (req) => ipcRenderer.invoke('qaAutoTask', req),
   qaSetMirror: (req) => ipcRenderer.invoke('qaSetMirror', req),
+  qaOpenDir: () => ipcRenderer.invoke('qaOpenDir'),
+  qaImportRestore: () => ipcRenderer.invoke('qaImportRestore'),
   qaRestore: (req) => ipcRenderer.invoke('qaRestore', req),
   powerStatus: () => ipcRenderer.invoke('powerStatus'),
   powerApply: () => ipcRenderer.invoke('powerApply'),

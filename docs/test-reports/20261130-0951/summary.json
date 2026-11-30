@@ -1,0 +1,81 @@
+﻿{
+    "version":  "2.4.74",
+    "time":  "2026-11-30T09:51:54",
+    "env":  {
+                "os":  "Microsoft Windows NT 10.0.26200.0",
+                "ps":  "5.1.26100.8737"
+            },
+    "L1":  {
+               "ok":  true,
+               "pass":  123,
+               "fail":  0
+           },
+    "L2":  {
+               "cases":  [
+                             {
+                                 "ok":  true,
+                                 "script":  "users",
+                                 "error":  "",
+                                 "ms":  1948
+                             },
+                             {
+                                 "ok":  true,
+                                 "script":  "startup",
+                                 "error":  "",
+                                 "ms":  3564
+                             },
+                             {
+                                 "ok":  true,
+                                 "script":  "printer",
+                                 "error":  "",
+                                 "ms":  2762
+                             },
+                             {
+                                 "ok":  true,
+                                 "script":  "smb-status",
+                                 "error":  "",
+                                 "ms":  7831
+                             },
+                             {
+                                 "ok":  true,
+                                 "script":  "power",
+                                 "error":  "",
+                                 "ms":  7027
+                             },
+                             {
+                                 "ok":  true,
+                                 "script":  "quickaccess",
+                                 "error":  "",
+                                 "ms":  5617
+                             }
+                         ],
+               "ok":  true
+           },
+    "L3":  {
+               "ok":  true,
+               "startupReady":  true,
+               "report":  "ui-report.json"
+           },
+    "L5":  {
+               "qaStatusMs":  5257,
+               "startupMs":  8150,
+               "ok":  false,
+               "powerStatusMs":  8196,
+               "idleCpuPct":  0,
+               "memoryMB":  1176.9
+           },
+    "L6":  {
+               "installer":  "2.4.74",
+               "installed":  "2.4.74.0",
+               "shortcutOk":  true,
+               "ok":  true,
+               "versionsMatch":  true,
+               "uninstaller":  true,
+               "portable":  "2.4.74.0",
+               "shortcut":  "D:\\Program Files\\安全卫士\\安全卫士.exe"
+           },
+    "blocking":  [
+                     "L5 非功能指标未达标"
+                 ],
+    "verdict":  "FAIL"
+}

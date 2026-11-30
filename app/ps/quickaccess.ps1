@@ -1,10 +1,11 @@
 ﻿param(
-  [ValidateSet('status', 'backup', 'restore', 'list', 'autotask', 'setmirror')]
+  [ValidateSet('status', 'backup', 'restore', 'list', 'autotask', 'setmirror', 'restorefile')]
   [string]$Mode = 'status',
   [string]$Name = '',
   [string]$Out = '',
   [switch]$Enable,
-  [string]$Mirror = ''
+  [string]$Mirror = '',
+  [string]$File = ''
 )
 $ErrorActionPreference = 'Continue'
 
@@ -149,6 +150,16 @@ if (Test-Path $src) {
     $obj = @{ mirror = $Mirror }
     ($obj | ConvertTo-Json) | Out-File -FilePath $cfgFile -Encoding utf8
     Emit @{ ok = $true; mirror = $Mirror }
+  }
+
+  'restorefile' {
+    if (-not $File -or -not (Test-Path -LiteralPath $File)) { throw '备份文件不存在' }
+    $safety = Save-Backup 'pre-import'
+    Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 900
+    Copy-Item -LiteralPath $File $srcFile -Force
+    Start-Process explorer.exe
+    Emit @{ ok = $true; imported = $File; safety = $safety }
   }
 
   'list' {

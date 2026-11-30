@@ -1,0 +1,132 @@
+﻿param(
+  [Parameter(Mandatory = $true)][string]$Version,
+  [int]$Port = 9529
+)
+$ErrorActionPreference = 'Continue'
+Remove-Item Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+$root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$stamp = Get-Date -Format 'yyyyMMdd-HHmm'
+$outDir = Join-Path $root "docs\test-reports\$stamp"
+New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+
+$summary = [ordered]@{ version = $Version; time = (Get-Date).ToString('s'); env = @{ os = [Environment]::OSVersion.VersionString; ps = $PSVersionTable.PSVersion.ToString() } }
+
+function Save($name, $obj) { ($obj | ConvertTo-Json -Depth 8) | Out-File -FilePath (Join-Path $outDir $name) -Encoding utf8 }
+
+# ---------- L1 单元 ----------
+$l1raw = & node --test 2>&1 | Out-String
+$pass = 0; $fail = 0
+if ($l1raw -match 'ℹ pass (\d+)') { $pass = [int]$Matches[1] }
+if ($l1raw -match 'ℹ fail (\d+)') { $fail = [int]$Matches[1] }
+$summary.L1 = @{ pass = $pass; fail = $fail; ok = ($fail -eq 0 -and $pass -gt 0) }
+($l1raw -split "`n" | Select-Object -Last 40) -join "`n" | Out-File (Join-Path $outDir 'unit-report.txt') -Encoding utf8
+
+# ---------- L2 脚本契约 ----------
+$cases = @(
+  @{ name = 'users';          args = @('-Mode', 'status') },
+  @{ name = 'startup';        args = @('-Mode', 'status') },
+  @{ name = 'printer';        args = @('-Mode', 'status') },
+  @{ name = 'smb-status';     args = @() },
+  @{ name = 'power';          args = @('-Mode', 'status') },
+  @{ name = 'quickaccess';    args = @('-Mode', 'status') }
+)
+$l2 = @()
+foreach ($c in $cases) {
+  $file = Join-Path $root ("app\ps\{0}.ps1" -f $c.name)
+  $out = Join-Path $env:TEMP ("acc-{0}.json" -f $c.name)
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  & powershell -NoProfile -ExecutionPolicy Bypass -File $file @($c.args) -Out $out 2>$null | Out-Null
+  $sw.Stop()
+  $ok = $false; $err = ''
+  try {
+    $j = Get-Content $out -Raw -Encoding UTF8 | ConvertFrom-Json
+    $ok = ($null -ne $j) -and ($j.ok -ne $false)
+    if ($j.error) { $err = [string]$j.error }
+  } catch { $err = 'JSON 解析失败' }
+  $l2 += @{ script = $c.name; ok = $ok; ms = $sw.ElapsedMilliseconds; error = $err }
+  Remove-Item $out -Force -ErrorAction SilentlyContinue
+}
+$summary.L2 = @{ cases = $l2; ok = (@($l2 | Where-Object { -not $_.ok }).Count -eq 0) }
+Save 'api-report.json' $summary.L2
+
+# ---------- L3 UI + L5 性能 ----------
+Get-Process -Name 安全卫士 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep -Seconds 2
+$exe = 'D:\Program Files\安全卫士\安全卫士.exe'
+if (-not (Test-Path $exe)) { $exe = Join-Path $root ("dist\安全卫士-{0}-win32-x64\安全卫士.exe" -f $Version) }
+$swStart = [Diagnostics.Stopwatch]::StartNew()
+$proc = Start-Process -FilePath $exe -ArgumentList "--remote-debugging-port=$Port" -PassThru
+$ready = $false
+for ($i = 0; $i -lt 24; $i++) {
+  Start-Sleep -Milliseconds 250
+  try { $null = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/json/list" -UseBasicParsing -TimeoutSec 1; $ready = $true; break } catch {}
+}
+$swStart.Stop()
+$startupMs = $swStart.ElapsedMilliseconds
+
+$uiJson = Join-Path $outDir 'ui-report.json'
+$uiOk = $false
+if ($ready) {
+  & node (Join-Path $root 'tools\acceptance\ui-smoke.mjs') $Port $uiJson 2>$null | Out-Null
+  try { $ui = Get-Content $uiJson -Raw -Encoding UTF8 | ConvertFrom-Json; $uiOk = [bool]$ui.ok } catch { $uiOk = $false }
+}
+
+# 内存 / 空闲 CPU
+$mem = 0; $cpuPct = -1
+if ($ready) {
+  $p1 = @(Get-Process -Name 安全卫士 -ErrorAction SilentlyContinue)
+  $mem = [math]::Round((($p1 | Measure-Object WorkingSet64 -Sum).Sum) / 1MB, 1)
+  $t1 = ($p1 | ForEach-Object { $_.TotalProcessorTime.TotalMilliseconds } | Measure-Object -Sum).Sum
+  Start-Sleep -Seconds 10
+  $p2 = @(Get-Process -Name 安全卫士 -ErrorAction SilentlyContinue)
+  $t2 = ($p2 | ForEach-Object { $_.TotalProcessorTime.TotalMilliseconds } | Measure-Object -Sum).Sum
+  $cores = [Environment]::ProcessorCount
+  $cpuPct = [math]::Round((($t2 - $t1) / 10000) / $cores, 2)
+}
+Get-Process -Name 安全卫士 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+
+$summary.L3 = @{ ok = $uiOk; startupReady = $ready; report = 'ui-report.json' }
+$qaMs = 99999; $powerMs = 99999
+try { $uiObj = Get-Content $uiJson -Raw -Encoding UTF8 | ConvertFrom-Json; $qaMs = [int]$uiObj.interact.qaStatusMs; $powerMs = [int]$uiObj.interact.powerStatusMs } catch {}
+$l5ok = ($ready -and $startupMs -le 10000 -and $mem -gt 0 -and $mem -le 1500 -and $cpuPct -ge 0 -and $cpuPct -le 3 -and $qaMs -le 10000 -and $powerMs -le 10000)
+$summary.L5 = @{ startupMs = $startupMs; memoryMB = $mem; idleCpuPct = $cpuPct; qaStatusMs = $qaMs; powerStatusMs = $powerMs; ok = $l5ok }
+
+# ---------- L6 发布/回滚 ----------
+$portable = Join-Path $root ("dist\安全卫士-{0}-win32-x64\安全卫士.exe" -f $Version)
+$installer = Join-Path $root ("dist-installer\安全卫士-{0}-安装包.exe" -f $Version)
+$installed = 'D:\Program Files\安全卫士\安全卫士.exe'
+$vp = if (Test-Path $portable) { (Get-Item $portable).VersionInfo.ProductVersion } else { '' }
+$vi = if (Test-Path $installer) { (Get-Item $installer).VersionInfo.ProductVersion } else { '' }
+$vn = if (Test-Path $installed) { (Get-Item $installed).VersionInfo.ProductVersion } else { '' }
+$uninst = Test-Path 'D:\Program Files\安全卫士\Uninstall 安全卫士.exe'
+$ws = New-Object -ComObject WScript.Shell
+$lnk = $ws.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) '安全卫士.lnk'))
+$summary.L6 = @{
+  portable = $vp; installer = $vi; installed = $vn
+  versionsMatch = ((($vp -replace '\.0+$','') -eq $Version) -and (($vi -replace '\.0+$','') -eq $Version) -and (($vn -replace '\.0+$','') -eq $Version))
+  uninstaller = $uninst
+  shortcut = $lnk.TargetPath
+  shortcutOk = ($lnk.TargetPath -eq $installed)
+}
+$summary.L6.ok = ($summary.L6.versionsMatch -and $uninst -and $summary.L6.shortcutOk)
+
+# ---------- 汇总结论 ----------
+$blocking = @()
+if (-not $summary.L1.ok) { $blocking += 'L1 单元测试存在失败' }
+if (-not $summary.L2.ok) { $blocking += 'L2 脚本契约存在失败' }
+if (-not $summary.L3.ok) { $blocking += 'L3 UI 冒烟失败' }
+if (-not $summary.L5.ok) { $blocking += 'L5 非功能指标未达标' }
+if (-not $summary.L6.ok) { $blocking += 'L6 版本/安装一致性失败' }
+$summary.blocking = $blocking
+$summary.verdict = if ($blocking.Count -eq 0) { 'PASS' } else { 'FAIL' }
+Save 'summary.json' $summary
+
+"==== 验收 $Version ===="
+"L1 单元: pass=$pass fail=$fail"
+"L2 契约: " + (($l2 | ForEach-Object { "$($_.script)=$($_.ok)" }) -join ', ')
+"L3 UI  : ok=$uiOk startup=${startupMs}ms"
+"L5 性能: startup=${startupMs}ms mem=${mem}MB idleCpu=${cpuPct}% qa=${qaMs}ms power=${powerMs}ms ok=$($summary.L5.ok)"
+"L6 发布: portable=$vp installer=$vi installed=$vn 一致=$($summary.L6.versionsMatch)"
+"报告目录: $outDir"
+"结论: $($summary.verdict) $($blocking -join '; ')"
+if ($blocking.Count -gt 0) { exit 1 } else { exit 0 }

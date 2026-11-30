@@ -664,11 +664,17 @@ function bindEvents() {
     toast(res && res.ok ? '已保存镜像目录：' + path : ('保存失败：' + ((res && res.error) || '')), res && res.ok ? 'ok' : 'err');
     if (res && res.ok) loadQa();
   });
+  qaBind('btnQaImport', 'click', async () => {
+    if (!window.confirm('从文件导入并恢复快速访问固定项？\n\n会先备份当前状态，然后重启资源管理器。')) return;
+    const res = await window.api.qaImportRestore();
+    if (res && res.cancelled) return;
+    toast(res && res.ok ? '已导入并恢复：' + (res.imported || '') : ('导入失败：' + ((res && res.error) || '')), res && res.ok ? 'ok' : 'err');
+    if (res && res.ok) setTimeout(loadQa, 1500);
+  });
   qaBind('btnQaFolder', 'click', async () => {
-    const dir = window.__qaMirrorDir || '';
-    if (!dir) { toast('还没有镜像目录', 'err'); return; }
-    try { await window.api.openPath(dir); toast('已打开：' + dir, 'ok'); }
-    catch (e) { toast('打开失败：' + e.message, 'err'); }
+    const res = await window.api.qaOpenDir();
+    if (res && res.ok) toast('已打开：' + res.dir, 'ok');
+    else toast('打开失败：' + ((res && res.error) || '未知错误'), 'err');
   });
 
   document.querySelectorAll('.nav-item').forEach(btn => {
