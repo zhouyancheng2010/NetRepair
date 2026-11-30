@@ -78,7 +78,7 @@ let tray = null;
 let isQuitting = false;
 let trayTipShown = false;
 
-function createWindow() {
+function createWindow(viewOverride) {
   // 恢复上次尺寸，但必须夹在当前屏幕可用区域内（换显示器/分辨率变化后不至于超屏）
   const area = screen.getPrimaryDisplay().workArea;
   const cfg = readSettings();
@@ -125,7 +125,7 @@ function createWindow() {
   // 开机自启时静默启动（--hidden），不弹窗
   const startHidden = process.argv.includes('--hidden');
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'), {
-    hash: parseViewArg(process.argv) || process.env.NETREPAIR_VIEW || ''
+    hash: viewOverride || parseViewArg(process.argv) || process.env.NETREPAIR_VIEW || ''
   });
   // 先显示窗口框架（背景色），内容随后绘制：用户感知启动 ≈ window-created
   if (!startHidden) {
@@ -1992,7 +1992,10 @@ ipcMain.handle('openProxySettings', async () => {
 
 /* ---------------- 托盘 ---------------- */
 function showWindow(view) {
-  if (!win) return;
+  if (!win || win.isDestroyed()) {
+    try { createWindow(view); markStartup('lazy-window'); } catch (e) { logLine('ERROR', 'createWindow lazy: ' + e.message); }
+    return;
+  }
   if (win.isMinimized()) win.restore();
   try {
     const b = win.getBounds();
@@ -2043,11 +2046,18 @@ if (!gotLock) {
 
 app.whenReady().then(() => {
   markStartup('app-ready');
-  createWindow();
-  markStartup('window-created');
+  const hiddenBoot = process.argv.includes('--hidden');
+  if (!hiddenBoot) {
+    createWindow();
+    markStartup('window-created');
+  } else {
+    // 开机自启：只建托盘，窗口等用户点开再创建，避免启动时读 asar/渲染进程
+    try { createTray(); } catch (e) { logLine('ERROR', 'createTray(hidden): ' + e.message); }
+    markStartup('hidden-tray-ready');
+  }
   setTimeout(() => { try { applyNetScanSchedule(); } catch (e) {} }, 2000);
   setTimeout(() => { try { syncAutostart(); } catch (e) { logLine('ERROR', 'syncAutostart: ' + e.message); } }, 2500);
-  setTimeout(() => { try { createTray(); } catch (e) { logLine('ERROR', 'createTray: ' + e.message); } }, 1500);
+  if (!hiddenBoot) setTimeout(() => { try { createTray(); } catch (e) { logLine('ERROR', 'createTray: ' + e.message); } }, 1500);
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
     else showWindow();
