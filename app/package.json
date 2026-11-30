@@ -1,6 +1,6 @@
 {
   "name": "safe-center",
-  "version": "2.4.84",
+  "version": "2.4.85",
   "description": "安全卫士 - 网络修复 / 垃圾清理 / 系统设置",
   "main": "main.js",
   "author": "NetRepair",
@@ -65,6 +65,12 @@
       "runAfterFinish": true,
       "menuCategory": false,
       "artifactName": "安全卫士-${version}-安装包.${ext}"
-    }
+    },
+    "extraFiles": [
+      {
+        "from": "tray/安全卫士托盘.exe",
+        "to": "安全卫士托盘.exe"
+      }
+    ]
   }
 }

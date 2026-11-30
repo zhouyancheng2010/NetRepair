@@ -55,6 +55,20 @@ $coreVer = (& (Join-Path $coreDir 'NetRepair.exe') --version | Out-String).Trim(
 Pop-Location
 Write-Host "  后端输出: $coreVer"
 
+# 编译托盘 stub（C#，开机自启入口，避免启动时加载 Electron）
+$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$traySrc = Join-Path $root 'tray\TrayStub.cs'
+$trayOutDir = Join-Path $appDir 'tray'
+$trayOut = Join-Path $trayOutDir '安全卫士托盘.exe'
+if (Test-Path $csc) {
+    New-Item -ItemType Directory -Path $trayOutDir -Force | Out-Null
+    & $csc /nologo /target:winexe /out:$trayOut /r:System.Windows.Forms.dll /r:System.Drawing.dll $traySrc | Out-Null
+    if (-not (Test-Path $trayOut)) { throw '托盘 stub 编译失败' }
+    Write-Host "  托盘 stub: $trayOut"
+} else {
+    Write-Host "  未找到 csc.exe，跳过托盘 stub" -ForegroundColor Yellow
+}
+
 # ---------- 3. 写入构建信息 ----------
 Step 3 '写入构建信息'
 $now = Get-Date

@@ -349,6 +349,8 @@ const AUTOSTART_RUN = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
 const AUTOSTART_NAME = '安全卫士';
 
 function autostartValue() {
+  const t = autostartTarget();
+  if (t !== process.execPath) return '"' + t + '"';
   return '"' + process.execPath + '" --hidden';
 }
 
@@ -387,6 +389,14 @@ function cleanStaleAutostart() {
 }
 
 // 默认开启；用户显式关闭过（autoStart === false）则尊重
+function autostartTarget() {
+  try {
+    const stub = path.join(path.dirname(process.execPath), '安全卫士托盘.exe');
+    if (app.isPackaged && fs.existsSync(stub)) return stub;
+  } catch (e) {}
+  return process.execPath;
+}
+
 function syncAutostart() {
   if (!app.isPackaged) return;
   const s = readSettings();
@@ -397,7 +407,7 @@ function syncAutostart() {
     if (!readAutostart() || true) {
       // 每次启动都重写，保证路径跟着版本走
       writeAutostart(true);
-      logLine('INFO', 'autostart set -> ' + process.execPath);
+      logLine('INFO', 'autostart set -> ' + autostartTarget());
     }
   } else {
     writeAutostart(false);
