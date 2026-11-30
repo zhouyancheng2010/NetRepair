@@ -910,7 +910,7 @@ async function boot() {
   switchView(startView);
 
   if (state.settings.autoScan) {
-    scanNet();
+    setTimeout(() => { try { scanNet(); } catch (e) {} }, 900);
   } else {
     $('verdict').textContent = '就绪';
     $('verdict').className = 'verdict';

@@ -54,6 +54,8 @@ Get-Process -Name 安全卫士 -ErrorAction SilentlyContinue | Stop-Process -For
 Start-Sleep -Seconds 2
 $exe = 'D:\Program Files\安全卫士\安全卫士.exe'
 if (-not (Test-Path $exe)) { $exe = Join-Path $root ("dist\安全卫士-{0}-win32-x64\安全卫士.exe" -f $Version) }
+$startupLog = Join-Path $env:APPDATA 'safe-center\startup.log'
+Remove-Item $startupLog -Force -ErrorAction SilentlyContinue
 $swStart = [Diagnostics.Stopwatch]::StartNew()
 $proc = Start-Process -FilePath $exe -ArgumentList "--remote-debugging-port=$Port" -PassThru
 $ready = $false
@@ -63,6 +65,14 @@ for ($i = 0; $i -lt 24; $i++) {
 }
 $swStart.Stop()
 $startupMs = $swStart.ElapsedMilliseconds
+$windowMs = -1
+for ($k = 0; $k -lt 12; $k++) {
+  Start-Sleep -Milliseconds 200
+  if (Test-Path $startupLog) {
+    $m = Select-String -Path $startupLog -Pattern '^(\d+)\twindow-shown' | Select-Object -First 1
+    if ($m) { $windowMs = [int]$m.Matches[0].Groups[1].Value; break }
+  }
+}
 
 $uiJson = Join-Path $outDir 'ui-report.json'
 $uiOk = $false
@@ -88,8 +98,8 @@ Get-Process -Name 安全卫士 -ErrorAction SilentlyContinue | Stop-Process -For
 $summary.L3 = @{ ok = $uiOk; startupReady = $ready; report = 'ui-report.json' }
 $qaMs = 99999; $powerMs = 99999
 try { $uiObj = Get-Content $uiJson -Raw -Encoding UTF8 | ConvertFrom-Json; $qaMs = [int]$uiObj.interact.qaStatusMs; $powerMs = [int]$uiObj.interact.powerStatusMs } catch {}
-$l5ok = ($ready -and $startupMs -le 5000 -and $mem -gt 0 -and $mem -le 1500 -and $cpuPct -ge 0 -and $cpuPct -le 3 -and $qaMs -le 1000 -and $powerMs -le 1000)
-$summary.L5 = @{ startupMs = $startupMs; memoryMB = $mem; idleCpuPct = $cpuPct; qaStatusMs = $qaMs; powerStatusMs = $powerMs; ok = $l5ok }
+$l5ok = ($ready -and ($windowMs -ge 0) -and $windowMs -le 1000 -and $startupMs -le 5000 -and $mem -gt 0 -and $mem -le 1500 -and $cpuPct -ge 0 -and $cpuPct -le 3 -and $qaMs -le 1000 -and $powerMs -le 1000)
+$summary.L5 = @{ windowVisibleMs = $windowMs; startupMs = $startupMs; memoryMB = $mem; idleCpuPct = $cpuPct; qaStatusMs = $qaMs; powerStatusMs = $powerMs; ok = $l5ok }
 
 # ---------- L6 发布/回滚 ----------
 $portable = Join-Path $root ("dist\安全卫士-{0}-win32-x64\安全卫士.exe" -f $Version)
@@ -125,7 +135,7 @@ Save 'summary.json' $summary
 "L1 单元: pass=$pass fail=$fail"
 "L2 契约: " + (($l2 | ForEach-Object { "$($_.script)=$($_.ok)" }) -join ', ')
 "L3 UI  : ok=$uiOk startup=${startupMs}ms"
-"L5 性能: startup=${startupMs}ms mem=${mem}MB idleCpu=${cpuPct}% qa=${qaMs}ms power=${powerMs}ms ok=$($summary.L5.ok)"
+"L5 性能: window=${windowMs}ms startup=${startupMs}ms mem=${mem}MB idleCpu=${cpuPct}% qa=${qaMs}ms power=${powerMs}ms ok=$($summary.L5.ok)"
 "L6 发布: portable=$vp installer=$vi installed=$vn 一致=$($summary.L6.versionsMatch)"
 "报告目录: $outDir"
 "结论: $($summary.verdict) $($blocking -join '; ')"

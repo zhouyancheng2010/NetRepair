@@ -1,6 +1,14 @@
 const { app, BrowserWindow, ipcMain, shell, Tray, Menu, nativeImage, screen, dialog, Notification, clipboard, webContents } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const __T0 = Date.now();
+function markStartup(tag) {
+  try {
+    const dir = path.join(process.env.APPDATA || '', 'safe-center');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(path.join(dir, 'startup.log'), String(Date.now() - __T0) + '\t' + tag + '\n', 'utf8');
+  } catch (e) {}
+}
 const { execFile } = require('child_process');
 const os = require('os');
 const http = require('http');
@@ -114,13 +122,18 @@ function createWindow() {
       nodeIntegration: false
     }
   });
+  // 开机自启时静默启动（--hidden），不弹窗
+  const startHidden = process.argv.includes('--hidden');
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'), {
     hash: parseViewArg(process.argv) || process.env.NETREPAIR_VIEW || ''
   });
-
-  // 开机自启时静默启动（--hidden），不弹窗
-  const startHidden = process.argv.includes('--hidden');
+  // 先显示窗口框架（背景色），内容随后绘制：用户感知启动 ≈ window-created
+  if (!startHidden) {
+    try { win.show(); markStartup('window-shown'); } catch (e) {}
+  }
   win.once('ready-to-show', () => {
+    markStartup('ready-to-show');
+    try { if (!startHidden && !win.isVisible()) win.show(); markStartup('first-paint-shown'); } catch (e) {}
     try {
     const b = win.getBounds();
     writeSettings({ uiVersion: app.getVersion(), windowBounds: { x: b.x, y: b.y, width: b.width, height: b.height } });
@@ -2015,10 +2028,12 @@ if (!gotLock) {
 }
 
 app.whenReady().then(() => {
+  markStartup('app-ready');
   createWindow();
-  try { applyNetScanSchedule(); } catch (e) {}
-  try { syncAutostart(); } catch (e) { logLine('ERROR', 'syncAutostart: ' + e.message); }
-  createTray();
+  markStartup('window-created');
+  setTimeout(() => { try { applyNetScanSchedule(); } catch (e) {} }, 2000);
+  setTimeout(() => { try { syncAutostart(); } catch (e) { logLine('ERROR', 'syncAutostart: ' + e.message); } }, 2500);
+  setTimeout(() => { try { createTray(); } catch (e) { logLine('ERROR', 'createTray: ' + e.message); } }, 1500);
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
     else showWindow();
