@@ -1,10 +1,11 @@
 ﻿param(
   [Parameter(Mandatory = $true)][string]$Version,
-  [string]$Target = 'D:\Program Files\安全卫士'
+  [string]$Target = 'D:\Program Files\安全卫士',
+  [ValidateSet('nsis', 'msi')][string]$Format = 'nsis'
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
-$installer = Join-Path $root ("dist-installer\安全卫士-" + $Version + "-安装包.exe")
+$installer = if ($Format -eq 'msi') { Join-Path $root ("dist-installer\安全卫士-" + $Version + "-安装包.msi") } else { Join-Path $root ("dist-installer\安全卫士-" + $Version + "-安装包.exe") }
 $portable = Join-Path $root ("dist\安全卫士-" + $Version + "-win32-x64")
 
 Write-Host "== 部署安装版 $Version -> $Target =="
@@ -19,7 +20,11 @@ $installed = $false
 if (Test-Path $installer) {
   Write-Host "  静默安装：$installer"
   try {
-    $p = Start-Process -FilePath $installer -ArgumentList "/S /D=$Target" -Wait -PassThru -ErrorAction Stop
+    if ($Format -eq 'msi') {
+      $p = Start-Process -FilePath 'msiexec.exe' -ArgumentList ('/i "' + $installer + '" /qn INSTALLDIR="' + $Target + '"') -Wait -PassThru -ErrorAction Stop
+    } else {
+      $p = Start-Process -FilePath $installer -ArgumentList "/S /D=$Target" -Wait -PassThru -ErrorAction Stop
+    }
     Start-Sleep -Seconds 2
     if (Test-Path (Join-Path $Target '安全卫士.exe')) { $installed = $true }
   } catch {

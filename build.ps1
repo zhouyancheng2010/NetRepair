@@ -313,7 +313,7 @@ if (-not $SkipInstaller) {
 
     # 清掉非当前版本的安装包与残留解包目录
     Get-ChildItem $instDir -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -match '^安全卫士-(\d+\.\d+\.\d+)-安装包\.exe(\.blockmap)?$' -and $Matches[1] -ne $Version } |
+        Where-Object { $_.Name -match '^安全卫士-(\d+\.\d+\.\d+)-安装包\.(exe|msi)(\.blockmap)?$' -and $Matches[1] -ne $Version } |
         ForEach-Object {
             try { Remove-Item $_.FullName -Force -ErrorAction Stop; Write-Host "  清理旧安装包: $($_.Name)" }
             catch { Write-Host "  旧安装包被占用，跳过: $($_.Name)" -ForegroundColor DarkYellow }
@@ -337,9 +337,9 @@ if (-not $SkipInstaller) {
 
     Push-Location $appDir
     if ($insAltOut) {
-        & npx electron-builder --win nsis --x64 --config.directories.output="$insAltOut" | Out-Null
+        & npx electron-builder --win nsis msi --x64 --config.directories.output="$insAltOut" | Out-Null
     } else {
-        & npx electron-builder --win nsis --x64 | Out-Null
+        & npx electron-builder --win nsis msi --x64 | Out-Null
     }
     $insExit = $LASTEXITCODE
     Pop-Location
@@ -347,7 +347,7 @@ if (-not $SkipInstaller) {
 
     if ($insAltOut) {
         # 从临时目录把产物搬回标准目录（app.asar 被占用时 win-unpacked 无法清理）
-        Get-ChildItem $insAltOut -File -Filter '安全卫士-*-安装包.exe*' -ErrorAction SilentlyContinue | ForEach-Object {
+        Get-ChildItem $insAltOut -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^安全卫士-.*-安装包\.(exe|msi)(\.blockmap)?$' } | ForEach-Object {
             Copy-Item $_.FullName (Join-Path $instDir $_.Name) -Force
         }
     }
@@ -364,7 +364,12 @@ if (-not $SkipInstaller) {
     if ($portableVer -ne $Version -or $installerVer -notlike "$Version*") {
         throw "版本号不一致：目标 $Version / 便携版 $portableVer / 安装版 $installerVer"
     }
-    Write-Host '  版本一致性校验通过（便携版 = 安装版 = 目标版本）'
+    # MSI 校验
+    $msiPath = Join-Path $instDir ("安全卫士-" + $Version + "-安装包.msi")
+    if (-not (Test-Path $msiPath)) { throw "MSI 未生成：$msiPath" }
+    $sizeMBMsi = [math]::Round((Get-Item $msiPath).Length / 1MB, 1)
+    Write-Host "  MSI: $msiPath ($sizeMBMsi MB)"
+    Write-Host '  版本一致性校验通过（便携版 = 安装版 = MSI = 目标版本）'
 } else {
     Write-Host "`n[5] 跳过安装版打包（-SkipInstaller）" -ForegroundColor Yellow
 }

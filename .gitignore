@@ -22,3 +22,6 @@ core/out.json
 Thumbs.db
 desktop.ini
 .DS_Store
+
+dist-msi-test/
+dist-installer-alt-*/
