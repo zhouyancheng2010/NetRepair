@@ -389,6 +389,10 @@ function cleanStaleAutostart() {
 }
 
 // 默认开启；用户显式关闭过（autoStart === false）则尊重
+function autostartOpenMarker() {
+  return path.join(app.getPath('appData'), 'safe-center', 'autostart-open.on');
+}
+
 function autostartTarget() {
   try {
     const stub = path.join(path.dirname(process.execPath), '安全卫士托盘.exe');
@@ -1943,6 +1947,20 @@ function writeSettings(partial) {
 }
 
 ipcMain.handle('setSettings', async (event, obj) => writeSettings(obj));
+
+ipcMain.handle('getAutostartOpen', async () => {
+  try { return fs.existsSync(autostartOpenMarker()); } catch (e) { return false; }
+});
+
+ipcMain.handle('setAutostartOpen', async (event, on) => {
+  try {
+    const f = autostartOpenMarker();
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    if (on) fs.writeFileSync(f, new Date().toISOString(), 'utf8');
+    else { try { fs.unlinkSync(f); } catch (e) {} }
+    return { ok: true, enabled: !!on };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
 
 ipcMain.handle('getAutostart', async () => readAutostart());
 

@@ -536,9 +536,10 @@ function renderSettings() {
 async function loadSettings() {
   try {
     // 并行取设置，避免串行等待拖慢启动
-    const [s, au] = await Promise.all([window.api.getSettings(), window.api.getAutostart()]);
+    const [s, au, auo] = await Promise.all([window.api.getSettings(), window.api.getAutostart(), window.api.getAutostartOpen()]);
     if (s) state.settings = Object.assign(state.settings, s);
     $('setAutostart').checked = !!au;
+  if ($('setAutostartOpen')) $('setAutostartOpen').checked = !!auo;
     try { $('setClassicMenu').checked = !!(await window.api.getClassicMenu()); } catch (e) {}
     loadLdState();
   } catch (e) { /* ignore */ }
@@ -697,6 +698,11 @@ function bindEvents() {
   });
 
   // 设置
+  if ($('setAutostartOpen')) $('setAutostartOpen').addEventListener('change', async (e) => {
+    const res = await window.api.setAutostartOpen(e.target.checked);
+    if (res && res.ok) toast(e.target.checked ? '开机后将自动打开主界面' : '开机后仅驻留托盘', 'ok');
+    else toast('设置失败', 'err');
+  });
   $('setAutostart').addEventListener('change', async (e) => {
     try {
       await window.api.setAutostart(e.target.checked);

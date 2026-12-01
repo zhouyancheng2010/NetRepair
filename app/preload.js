@@ -82,6 +82,8 @@ contextBridge.exposeInMainWorld('api', {
   getSettings: () => ipcRenderer.invoke('getSettings'),
   setSettings: (obj) => ipcRenderer.invoke('setSettings', obj),
   getAutostart: () => ipcRenderer.invoke('getAutostart'),
+  getAutostartOpen: () => ipcRenderer.invoke('getAutostartOpen'),
+  setAutostartOpen: (on) => ipcRenderer.invoke('setAutostartOpen', on),
   setAutostart: (v) => ipcRenderer.invoke('setAutostart', v),
   coreVersion: () => ipcRenderer.invoke('coreVersion'),
   buildInfo: () => ipcRenderer.invoke('buildInfo'),
