@@ -1541,6 +1541,100 @@ async function refreshPower() {
   }
 }
 
+
+/* ---------------- 在线更新（GitHub Release） ---------------- */
+const https = require('https');
+const UPDATE_REPO = 'zhouyancheng2010/NetRepair';
+let updateCache = { latest: '', url: '', size: 0, notes: '', at: 0 };
+let updateDownloaded = '';
+
+function cmpVersion(a, b) {
+  const pa = String(a || '0').split('.').map(n => parseInt(n, 10) || 0);
+  const pb = String(b || '0').split('.').map(n => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] || 0) > (pb[i] || 0)) return 1;
+    if ((pa[i] || 0) < (pb[i] || 0)) return -1;
+  }
+  return 0;
+}
+
+function httpsJson(url) {
+  return new Promise((resolve, reject) => {
+    const req = https.get(url, { headers: { 'User-Agent': 'NetRepair-Updater', Accept: 'application/vnd.github+json' } }, (res) => {
+      if (res.statusCode >= 300 && res.headers.location) {
+        res.resume();
+        return httpsJson(res.headers.location).then(resolve, reject);
+      }
+      let buf = '';
+      res.on('data', (d) => { buf += d; });
+      res.on('end', () => { try { resolve(JSON.parse(buf)); } catch (e) { reject(new Error('返回不是 JSON')); } });
+    });
+    req.on('error', reject);
+    req.setTimeout(15000, () => req.destroy(new Error('请求超时')));
+  });
+}
+
+function downloadFile(url, dest, onProgress, redirects = 0) {
+  return new Promise((resolve, reject) => {
+    const req = https.get(url, { headers: { 'User-Agent': 'NetRepair-Updater' } }, (res) => {
+      if (res.statusCode >= 300 && res.headers.location && redirects < 5) {
+        res.resume();
+        return downloadFile(res.headers.location, dest, onProgress, redirects + 1).then(resolve, reject);
+      }
+      if (res.statusCode !== 200) { res.resume(); return reject(new Error('HTTP ' + res.statusCode)); }
+      const total = Number(res.headers['content-length'] || 0);
+      let got = 0;
+      const ws = fs.createWriteStream(dest);
+      res.on('data', (c) => { got += c.length; if (onProgress) onProgress(got, total); });
+      res.on('error', reject);
+      ws.on('error', reject);
+      ws.on('finish', () => resolve({ size: got, total }));
+      res.pipe(ws);
+    });
+    req.on('error', reject);
+    req.setTimeout(30000, () => req.destroy(new Error('下载超时')));
+  });
+}
+
+ipcMain.handle('updateCheck', async () => {
+  try {
+    const rel = await httpsJson('https://api.github.com/repos/' + UPDATE_REPO + '/releases/latest');
+    const latest = String(rel.tag_name || '').replace(/^v/i, '');
+    const asset = (rel.assets || []).find(a => /Setup\.exe$/i.test(a.name || ''));
+    updateCache = { latest, url: asset ? asset.browser_download_url : '', size: asset ? asset.size : 0, notes: rel.body || '', at: Date.now() };
+    const current = app.getVersion();
+    return { ok: true, current, latest, hasUpdate: cmpVersion(latest, current) > 0, url: updateCache.url, size: updateCache.size, notes: updateCache.notes };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
+ipcMain.handle('updateDownload', async (event) => {
+  try {
+    if (!updateCache.url) return { ok: false, error: '还没有检查到可下载的版本' };
+    const dir = path.join(app.getPath('temp'), 'SafeCenter-Update');
+    fs.mkdirSync(dir, { recursive: true });
+    const dest = path.join(dir, 'SafeCenter-' + updateCache.latest + '-Setup.exe');
+    const wc = event.sender;
+    await downloadFile(updateCache.url, dest, (got, total) => {
+      try { wc.send('update-progress', { got, total, pct: total ? Math.round(got * 100 / total) : 0 }); } catch (e) {}
+    });
+    updateDownloaded = dest;
+    return { ok: true, path: dest, size: fs.statSync(dest).size };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+
+ipcMain.handle('updateInstall', async () => {
+  try {
+    if (!updateDownloaded || !fs.existsSync(updateDownloaded)) return { ok: false, error: '安装包尚未下载' };
+    const { spawn } = require('child_process');
+    const child = spawn(updateDownloaded, ['/S'], { detached: true, stdio: 'ignore' });
+    child.unref();
+    setTimeout(() => { try { isQuitting = true; app.quit(); } catch (e) {} }, 1500);
+    return { ok: true };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+
 ipcMain.handle('qaStatus', async () => qaStatusFast());
 
 ipcMain.handle('powerStatus', async () => {

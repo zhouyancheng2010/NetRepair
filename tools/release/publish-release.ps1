@@ -24,6 +24,13 @@ $body = @"
 - 域/批量分发：SafeCenter-$Version-Setup.msi（msiexec /i ... /qn）
 "@
 
+# 0) 自动打 tag 并推送
+try {
+  git tag -f $tag 2>$null | Out-Null
+  git -c http.proxy= -c https.proxy= push -f origin $tag 2>$null | Out-Null
+  Write-Host "tag 已推送: $tag"
+} catch { Write-Host "tag 推送失败（可手动重试）" -ForegroundColor Yellow }
+
 # 1) 创建或复用 release
 $existing = $null
 try {

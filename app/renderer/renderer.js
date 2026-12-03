@@ -3872,3 +3872,42 @@ async function loadQa() {
     box.appendChild(row);
   });
 }
+
+
+let updInfo = null;
+
+async function checkUpdate(manual) {
+  const st = $('updState');
+  if (st) st.textContent = '检查中…';
+  const r = await window.api.updateCheck();
+  if (!r || !r.ok) {
+    if (st) st.textContent = '检查失败：' + ((r && r.error) || '');
+    if (manual) toast('检查更新失败：' + ((r && r.error) || ''), 'err');
+    return;
+  }
+  updInfo = r;
+  if ($('updCur')) $('updCur').textContent = 'v' + r.current;
+  if ($('updLatest')) $('updLatest').textContent = r.latest ? ('v' + r.latest) : '—';
+  if (r.hasUpdate) {
+    if (st) st.textContent = '发现新版本';
+    if ($('btnUpdInstall')) $('btnUpdInstall').disabled = false;
+    if (manual) toast('发现新版本 v' + r.latest, 'ok');
+  } else {
+    if (st) st.textContent = '已是最新';
+    if ($('btnUpdInstall')) $('btnUpdInstall').disabled = true;
+    if (manual) toast('已是最新版本', 'ok');
+  }
+}
+
+async function installUpdate() {
+  const btn = $('btnUpdInstall');
+  const st = $('updState');
+  if (!updInfo || !updInfo.hasUpdate) { toast('请先检查更新', 'err'); return; }
+  btn.disabled = true;
+  if (st) st.textContent = '开始下载…';
+  const d = await window.api.updateDownload();
+  if (!d || !d.ok) { btn.disabled = false; if (st) st.textContent = '下载失败'; toast('下载失败：' + ((d && d.error) || ''), 'err'); return; }
+  if (st) st.textContent = '下载完成，准备安装…';
+  if (!window.confirm('已下载 v' + updInfo.latest + ' 安装包。\n\n现在静默安装并重启？')) { btn.disabled = false; return; }
+  await window.api.updateInstall();
+}
