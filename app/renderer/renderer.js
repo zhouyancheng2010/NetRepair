@@ -539,6 +539,7 @@ async function loadSettings() {
     const [s, au, auo] = await Promise.all([window.api.getSettings(), window.api.getAutostart(), window.api.getAutostartOpen()]);
     if (s) state.settings = Object.assign(state.settings, s);
     $('setAutostart').checked = !!au;
+  if ($('setUpdateAuto')) $('setUpdateAuto').checked = (s.updateAutoCheck !== false);
   if ($('setAutostartOpen')) $('setAutostartOpen').checked = !!auo;
     try { $('setClassicMenu').checked = !!(await window.api.getClassicMenu()); } catch (e) {}
     loadLdState();
@@ -645,6 +646,32 @@ async function saveSetting(key, value) {
 
 /* ---------------- 启动 ---------------- */
 function bindEvents() {
+  // 软件更新：独立注册，避免其它绑定缺失导致整体中断
+  const updEl = (id) => document.getElementById(id);
+  const updBind = (id, ev, fn) => { const el = updEl(id); if (el) el.addEventListener(ev, fn); };
+  updBind('btnUpdCheck', 'click', () => checkUpdate(true));
+  updBind('btnUpdInstall', 'click', installUpdate);
+  updBind('setUpdateAuto', 'change', async (e) => {
+    await window.api.setSettings({ updateAutoCheck: e.target.checked });
+    toast(e.target.checked ? '已开启启动时自动检查' : '已关闭启动时自动检查', 'ok');
+  });
+  if (window.api.onUpdateAvailable) {
+    window.api.onUpdateAvailable((d) => {
+      if (!d || !d.latest) return;
+      toast('发现新版本 v' + d.latest + '（当前 v' + d.current + '），可在设置中更新', 'ok');
+      if (updEl('updLatest')) updEl('updLatest').textContent = 'v' + d.latest;
+      if (updEl('updCur') && d.current) updEl('updCur').textContent = 'v' + d.current;
+      if (updEl('btnUpdInstall')) updEl('btnUpdInstall').disabled = false;
+      if (updEl('updState')) updEl('updState').textContent = '发现新版本';
+    });
+  }
+  if (window.api.onUpdateProgress) {
+    window.api.onUpdateProgress((d) => {
+      const st = updEl('updState');
+      if (st) st.textContent = '下载中 ' + ((d && d.pct) || 0) + '%';
+    });
+  }
+
   const qaBind = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
   qaBind('btnQaRefresh', 'click', () => loadQa());
   qaBind('btnQaBackup', 'click', async () => {

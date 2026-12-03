@@ -1596,6 +1596,25 @@ function downloadFile(url, dest, onProgress, redirects = 0) {
   });
 }
 
+async function autoCheckUpdate() {
+  try {
+    if (!app.isPackaged) return;
+    const s = readSettings();
+    if (s.updateAutoCheck === false) return;
+    const rel = await httpsJson('https://api.github.com/repos/' + UPDATE_REPO + '/releases/latest');
+    const latest = String(rel.tag_name || '').replace(/^v/i, '');
+    const asset = (rel.assets || []).find(a => /Setup\.exe$/i.test(a.name || ''));
+    updateCache = { latest, url: asset ? asset.browser_download_url : '', size: asset ? asset.size : 0, notes: rel.body || '', at: Date.now() };
+    const current = app.getVersion();
+    if (cmpVersion(latest, current) > 0) {
+      logLine('INFO', 'update available: ' + current + ' -> ' + latest);
+      try { if (win && !win.isDestroyed()) win.webContents.send('update-available', { current, latest, url: updateCache.url }); } catch (e) {}
+    }
+  } catch (e) {
+    logLine('ERROR', 'autoCheckUpdate: ' + e.message);
+  }
+}
+
 ipcMain.handle('updateCheck', async () => {
   try {
     const rel = await httpsJson('https://api.github.com/repos/' + UPDATE_REPO + '/releases/latest');
@@ -2178,6 +2197,7 @@ app.whenReady().then(() => {
     markStartup('hidden-tray-ready');
   }
   setTimeout(() => { try { applyNetScanSchedule(); } catch (e) {} }, 2000);
+  setTimeout(() => { autoCheckUpdate(); }, 6000);
   setTimeout(() => { try { syncAutostart(); } catch (e) { logLine('ERROR', 'syncAutostart: ' + e.message); } }, 2500);
   if (!hiddenBoot) setTimeout(() => { try { createTray(); } catch (e) { logLine('ERROR', 'createTray: ' + e.message); } }, 1500);
   app.on('activate', () => {

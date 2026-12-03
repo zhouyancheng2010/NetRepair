@@ -116,6 +116,7 @@ contextBridge.exposeInMainWorld('api', {
   updateDownload: () => ipcRenderer.invoke('updateDownload'),
   updateInstall: () => ipcRenderer.invoke('updateInstall'),
   onUpdateProgress: (cb) => ipcRenderer.on('update-progress', (e, d) => cb(d)),
+  onUpdateAvailable: (cb) => ipcRenderer.on('update-available', (e, d) => cb(d)),
   qaStatus: () => ipcRenderer.invoke('qaStatus'),
   qaBackup: () => ipcRenderer.invoke('qaBackup'),
   qaAutoTask: (req) => ipcRenderer.invoke('qaAutoTask', req),
