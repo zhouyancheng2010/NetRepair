@@ -1741,6 +1741,46 @@ ipcMain.handle('updateFromFile', async () => {
   } catch (e) { return { ok: false, error: e.message }; }
 });
 
+ipcMain.handle('settingsExport', async () => {
+  const r = await dialog.showSaveDialog(win, {
+    title: '导出设置',
+    defaultPath: path.join(app.getPath('documents'), 'SafeCenter-Settings-' + Date.now() + '.json'),
+    filters: [{ name: 'JSON', extensions: ['json'] }]
+  });
+  if (r.canceled || !r.filePath) return { ok: false, cancelled: true };
+  try {
+    const data = { app: 'SafeCenter', version: app.getVersion(), exportedAt: new Date().toISOString(), settings: readSettings() };
+    fs.writeFileSync(r.filePath, JSON.stringify(data, null, 2), 'utf8');
+    return { ok: true, file: r.filePath };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+
+ipcMain.handle('settingsImport', async () => {
+  const r = await dialog.showOpenDialog(win, {
+    title: '导入设置',
+    properties: ['openFile'],
+    filters: [{ name: 'JSON', extensions: ['json'] }]
+  });
+  if (r.canceled || !r.filePaths.length) return { ok: false, cancelled: true };
+  try {
+    const raw = fs.readFileSync(r.filePaths[0], 'utf8').replace(/^\uFEFF/, '');
+    const obj = JSON.parse(raw);
+    const s = obj && obj.settings ? obj.settings : obj;
+    if (!s || typeof s !== 'object') return { ok: false, error: '文件内容不是设置对象' };
+    const allowed = Object.keys(readSettings());
+    const patch = {};
+    let n = 0;
+    for (const k of Object.keys(s)) {
+      if (!allowed.includes(k)) continue;
+      patch[k] = s[k];
+      n++;
+    }
+    if (!n) return { ok: false, error: '没有可导入的设置项' };
+    writeSettings(patch);
+    return { ok: true, count: n, file: r.filePaths[0] };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+
 ipcMain.handle('auditExport', async () => {
   const r = await dialog.showSaveDialog(win, {
     title: '导出审计日志',

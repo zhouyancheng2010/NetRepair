@@ -671,6 +671,18 @@ function bindEvents() {
     if (res && res.cancelled) return;
     toast(res && res.ok ? '审计日志已导出（' + res.count + ' 条）' : ('导出失败：' + ((res && res.error) || '')), res && res.ok ? 'ok' : 'err');
   });
+  updBind('btnSettingsExport', 'click', async () => {
+    const res = await window.api.settingsExport();
+    if (res && res.cancelled) return;
+    toast(res && res.ok ? '设置已导出：' + res.file : ('导出失败：' + ((res && res.error) || '')), res && res.ok ? 'ok' : 'err');
+  });
+  updBind('btnSettingsImport', 'click', async () => {
+    if (!window.confirm('导入设置将覆盖本机同名配置项，继续？')) return;
+    const res = await window.api.settingsImport();
+    if (res && res.cancelled) return;
+    toast(res && res.ok ? '已导入 ' + res.count + ' 项设置，部分项需重启后生效' : ('导入失败：' + ((res && res.error) || '')), res && res.ok ? 'ok' : 'err');
+    if (res && res.ok) loadSettings();
+  });
   updBind('btnOfflineUpdate', 'click', async () => {
     if (!window.confirm('从本地安装包升级？\n\n请确认来源可信；安装完成后程序会自动退出。')) return;
     const res = await window.api.updateFromFile();

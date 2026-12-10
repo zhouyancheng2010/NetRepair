@@ -117,6 +117,8 @@ contextBridge.exposeInMainWorld('api', {
   updateInstall: () => ipcRenderer.invoke('updateInstall'),
   updateFromFile: () => ipcRenderer.invoke('updateFromFile'),
   diagExport: () => ipcRenderer.invoke('diagExport'),
+  settingsExport: () => ipcRenderer.invoke('settingsExport'),
+  settingsImport: () => ipcRenderer.invoke('settingsImport'),
   auditExport: () => ipcRenderer.invoke('auditExport'),
   consentStatus: () => ipcRenderer.invoke('consentStatus'),
   consentAccept: () => ipcRenderer.invoke('consentAccept'),
