@@ -671,6 +671,7 @@ function bindEvents() {
     if (res && res.cancelled) return;
     toast(res && res.ok ? '审计日志已导出（' + res.count + ' 条）' : ('导出失败：' + ((res && res.error) || '')), res && res.ok ? 'ok' : 'err');
   });
+  updBind('btnQuarantine', 'click', openQuarantine);
   updBind('btnSettingsExport', 'click', async () => {
     const res = await window.api.settingsExport();
     if (res && res.cancelled) return;
@@ -3995,4 +3996,63 @@ async function installUpdate() {
   if (st) st.textContent = '下载完成，准备安装…';
   if (!window.confirm('已下载 v' + updInfo.latest + ' 安装包。\n\n现在静默安装并重启？')) { btn.disabled = false; return; }
   await window.api.updateInstall();
+}
+
+
+async function openQuarantine() {
+  const res = await window.api.recoveryList();
+  const items = (res && res.items) || [];
+  if (!items.length) { toast('隔离区为空', 'ok'); return; }
+  const mask = document.createElement('div');
+  mask.style.cssText = 'position:fixed;inset:0;z-index:9998;background:rgba(15,23,42,.38);display:flex;align-items:center;justify-content:center';
+  const box = document.createElement('div');
+  box.style.cssText = 'width:760px;max-height:72vh;overflow:auto;background:#fff;border-radius:14px;padding:16px 18px;box-shadow:0 18px 60px rgba(0,0,0,.25)';
+  const head = document.createElement('div');
+  head.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:10px';
+  const title = document.createElement('b');
+  title.textContent = '隔离区（' + items.length + ' 项）';
+  const ops = document.createElement('span');
+  const purge = document.createElement('button');
+  purge.className = 'btn ghost small';
+  purge.textContent = '清理 30 天前';
+  const close = document.createElement('button');
+  close.className = 'btn ghost small';
+  close.style.marginLeft = '8px';
+  close.textContent = '关闭';
+  ops.append(purge, close);
+  head.append(title, ops);
+  const list = document.createElement('div');
+  items.forEach((it) => {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:10px;align-items:center;padding:7px 4px;border-bottom:1px solid #eef2f7;font-size:12px';
+    const nm = document.createElement('div');
+    nm.style.cssText = 'flex:1;min-width:0;word-break:break-all;color:#3c4043';
+    nm.textContent = it.original;
+    const meta = document.createElement('span');
+    meta.style.cssText = 'color:#7a8699;white-space:nowrap';
+    meta.textContent = (it.size > 1048576 ? (it.size / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(it.size / 1024)) + ' KB') + ' · ' + String(it.at || '').slice(0, 16).replace('T', ' ');
+    const btn = document.createElement('button');
+    btn.className = 'btn ghost small';
+    btn.textContent = '恢复';
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      const r2 = await window.api.recoveryRestore(it.id);
+      if (r2 && r2.ok) { toast('已恢复到 ' + r2.restored, 'ok'); row.remove(); }
+      else { btn.disabled = false; toast('恢复失败：' + ((r2 && (r2.userMessage || r2.error)) || ''), 'err'); }
+    });
+    row.append(nm, meta, btn);
+    list.append(row);
+  });
+  box.append(head, list);
+  mask.append(box);
+  document.body.append(mask);
+  const closeAll = () => mask.remove();
+  close.addEventListener('click', closeAll);
+  mask.addEventListener('click', (e) => { if (e.target === mask) closeAll(); });
+  purge.addEventListener('click', async () => {
+    if (!window.confirm('清理 30 天前的隔离文件？此操作不可恢复。')) return;
+    const r3 = await window.api.recoveryPurge({ olderThanDays: 30 });
+    toast(r3 && r3.ok ? ('已清理 ' + r3.removed + ' 项，释放 ' + (r3.freedBytes / 1048576).toFixed(1) + ' MB') : ('清理失败：' + ((r3 && (r3.userMessage || r3.error)) || '')), r3 && r3.ok ? 'ok' : 'err');
+    if (r3 && r3.ok) { mask.remove(); openQuarantine(); }
+  });
 }
