@@ -10,16 +10,19 @@ function categories() {
   const W = process.env.SystemRoot || 'C:\\Windows';
   const T = process.env.TEMP || path.join(L, 'Temp');
   return [
-    { key: 'userTemp', label: '用户临时文件', paths: [T] },
-    { key: 'winTemp', label: 'Windows 临时文件', paths: [path.join(W, 'Temp')] },
-    { key: 'winUpdate', label: 'Windows 更新缓存', paths: [path.join(W, 'SoftwareDistribution', 'Download')] },
-    { key: 'deliveryOpt', label: '传递优化缓存', paths: [path.join(W, 'ServiceProfiles', 'NetworkService', 'AppData', 'Local', 'Microsoft', 'Windows', 'DeliveryOptimization')] },
-    { key: 'crashDumps', label: '崩溃转储', paths: [path.join(L, 'CrashDumps')] },
-    { key: 'npm', label: 'npm 缓存', paths: [path.join(L, 'npm-cache'), path.join(R, 'npm-cache')] },
-    { key: 'pip', label: 'pip 缓存', paths: [path.join(L, 'pip', 'Cache')] },
-    { key: 'electron', label: 'Electron 缓存', paths: [path.join(L, 'electron'), path.join(L, 'electron-builder', 'Cache')] },
-    { key: 'chrome', label: 'Chrome 缓存', paths: [path.join(L, 'Google', 'Chrome', 'User Data', 'Default', 'Cache'), path.join(L, 'Google', 'Chrome', 'User Data', 'Default', 'Code Cache')] },
-    { key: 'edge', label: 'Edge 缓存', paths: [path.join(L, 'Microsoft', 'Edge', 'User Data', 'Default', 'Cache'), path.join(L, 'Microsoft', 'Edge', 'User Data', 'Default', 'Code Cache')] }
+    { key: 'userTemp', label: '用户临时文件', paths: [T], risk: 'safe', recommended: true },
+    { key: 'thumbCache', label: '缩略图缓存', paths: [path.join(L, 'Microsoft', 'Windows', 'Explorer')], risk: 'safe', recommended: true },
+    { key: 'sysLogs', label: '系统日志(7天前)', paths: [path.join(W, 'Logs', 'CBS'), path.join(W, 'Logs', 'DISM')], risk: 'safe', recommended: false, onlyOlderDays: 7 },
+    { key: 'winOld', label: '旧系统备份(Windows.old)', paths: [path.join(W, '..', 'Windows.old')], risk: 'advanced', recommended: false },
+    { key: 'winTemp', recommended: true, risk: 'safe', label: 'Windows 临时文件', paths: [path.join(W, 'Temp')] },
+    { key: 'winUpdate', recommended: true, risk: 'safe', label: 'Windows 更新缓存', paths: [path.join(W, 'SoftwareDistribution', 'Download')] },
+    { key: 'deliveryOpt', recommended: true, risk: 'safe', label: '传递优化缓存', paths: [path.join(W, 'ServiceProfiles', 'NetworkService', 'AppData', 'Local', 'Microsoft', 'Windows', 'DeliveryOptimization')] },
+    { key: 'crashDumps', recommended: true, risk: 'safe', label: '崩溃转储', paths: [path.join(L, 'CrashDumps')] },
+    { key: 'npm', recommended: true, risk: 'safe', label: 'npm 缓存', paths: [path.join(L, 'npm-cache'), path.join(R, 'npm-cache')] },
+    { key: 'pip', recommended: true, risk: 'safe', label: 'pip 缓存', paths: [path.join(L, 'pip', 'Cache')] },
+    { key: 'electron', recommended: true, risk: 'safe', label: 'Electron 缓存', paths: [path.join(L, 'electron'), path.join(L, 'electron-builder', 'Cache')] },
+    { key: 'chrome', recommended: true, risk: 'safe', label: 'Chrome 缓存', paths: [path.join(L, 'Google', 'Chrome', 'User Data', 'Default', 'Cache'), path.join(L, 'Google', 'Chrome', 'User Data', 'Default', 'Code Cache')] },
+    { key: 'edge', recommended: true, risk: 'safe', label: 'Edge 缓存', paths: [path.join(L, 'Microsoft', 'Edge', 'User Data', 'Default', 'Cache'), path.join(L, 'Microsoft', 'Edge', 'User Data', 'Default', 'Code Cache')] }
   ];
 }
 
@@ -50,7 +53,7 @@ function scan() {
   for (const c of categories()) {
     let bytes = 0, files = 0;
     for (const p of c.paths) { try { const s = sizeOf(p); bytes += s.bytes; files += s.files; } catch (e) {} }
-    out.push({ key: c.key, label: c.label, bytes, files });
+    out.push({ key: c.key, label: c.label, bytes, files, risk: c.risk || 'safe', recommended: c.recommended !== false });
   }
   return out.sort((a, b) => b.bytes - a.bytes);
 }

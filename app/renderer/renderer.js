@@ -674,13 +674,16 @@ function bindEvents() {
   updBind('btnDeepClean', 'click', async () => {
     const s = await window.api.deepCleanScan();
     if (!s || !s.ok) { toast('扫描失败：' + ((s && (s.userMessage || s.error)) || ''), 'err'); return; }
-    const items = (s.items || []).filter(i => i.bytes > 0).slice(0, 8);
-    if (!items.length) { toast('没有可清理的缓存', 'ok'); return; }
+    const all = (s.items || []).filter(i => i.bytes > 0);
+    if (!all.length) { toast('没有可清理的缓存', 'ok'); return; }
+    const rec = all.filter(i => i.recommended);
+    const opt = all.filter(i => !i.recommended);
     const mb = (b) => (b / 1048576).toFixed(0) + ' MB';
-    const total = items.reduce((a, b) => a + b.bytes, 0);
-    const list = items.map(i => '· ' + i.label + '  ' + mb(i.bytes)).join('\n');
-    if (!window.confirm('可清理 ' + mb(total) + '：\n\n' + list + '\n\n确定清理这些缓存？')) return;
-    const r = await window.api.deepCleanRun(items.map(i => i.key));
+    const total = rec.reduce((a, b) => a + b.bytes, 0);
+    let msg = '推荐清理 ' + mb(total) + '：\n' + rec.map(i => '· ' + i.label + '  ' + mb(i.bytes)).join('\n');
+    if (opt.length) msg += '\n\n可选（默认不清理）：\n' + opt.map(i => '· ' + i.label + '  ' + mb(i.bytes)).join('\n');
+    if (!window.confirm(msg + '\n\n确定清理推荐项？')) return;
+    const r = await window.api.deepCleanRun(rec.map(i => i.key));
     toast(r && r.ok ? ('已释放 ' + (r.freed / 1073741824).toFixed(2) + ' GB') : ('清理失败：' + ((r && (r.userMessage || r.error)) || '')), r && r.ok ? 'ok' : 'err');
   });
   updBind('btnQuarantine', 'click', openQuarantine);
