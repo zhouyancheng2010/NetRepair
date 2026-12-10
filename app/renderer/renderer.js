@@ -36,6 +36,18 @@ function fmtSize(bytes) {
   return (v >= 100 ? Math.round(v) : v.toFixed(v >= 10 ? 0 : 1)) + ' ' + units[i];
 }
 
+async function consentGate(name) {
+  if (name !== 'cap' && name !== 'crypt') return true;
+  try {
+    const st = await window.api.consentStatus();
+    if (st && st.accepted) return true;
+    const ok = window.confirm(st.text + '\n\n点击“确定”表示你已阅读并同意仅用于自有或已获书面授权的系统。');
+    if (!ok) return false;
+    await window.api.consentAccept();
+    return true;
+  } catch (e) { return true; }
+}
+
 function switchView(name) {
   state.view = name;
   document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.view === name));
@@ -650,6 +662,21 @@ function bindEvents() {
   const updEl = (id) => document.getElementById(id);
   const updBind = (id, ev, fn) => { const el = updEl(id); if (el) el.addEventListener(ev, fn); };
   updBind('btnUpdCheck', 'click', () => checkUpdate(true));
+  updBind('btnDiagExport', 'click', async () => {
+    const res = await window.api.diagExport();
+    toast(res && res.ok ? '诊断包已导出：' + res.file : ('导出失败：' + ((res && res.error) || '')), res && res.ok ? 'ok' : 'err');
+  });
+  updBind('btnAuditExport', 'click', async () => {
+    const res = await window.api.auditExport();
+    if (res && res.cancelled) return;
+    toast(res && res.ok ? '审计日志已导出（' + res.count + ' 条）' : ('导出失败：' + ((res && res.error) || '')), res && res.ok ? 'ok' : 'err');
+  });
+  updBind('btnOfflineUpdate', 'click', async () => {
+    if (!window.confirm('从本地安装包升级？\n\n请确认来源可信；安装完成后程序会自动退出。')) return;
+    const res = await window.api.updateFromFile();
+    if (res && res.cancelled) return;
+    toast(res && res.ok ? (res.verified ? '校验通过，正在安装…' : '未找到校验文件，已开始安装…') : ('升级失败：' + ((res && res.error) || '')), res && res.ok ? 'ok' : 'err');
+  });
   updBind('btnUpdInstall', 'click', installUpdate);
   updBind('setUpdateAuto', 'change', async (e) => {
     await window.api.setSettings({ updateAutoCheck: e.target.checked });
@@ -940,7 +967,23 @@ async function prefetchPeripheral() {
   await Promise.allSettled(jobs);
 }
 
+function dropBootSplash() {
+  const run = () => {
+    const sp = document.getElementById('bootSplash');
+    if (!sp) return;
+    sp.style.transition = 'opacity .18s';
+    sp.style.opacity = '0';
+    setTimeout(() => { try { sp.remove(); } catch (e) {} }, 200);
+  };
+  setTimeout(run, 120);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') run(); }, { once: true });
+  setTimeout(run, 2500);
+}
+
 async function boot() {
+  // 任何启动异常都不能把用户挡在骨架屏后面
+  window.addEventListener('error', () => { try { const sp = document.getElementById('bootSplash'); if (sp) sp.remove(); } catch (e) {} });
+  window.addEventListener('unhandledrejection', () => { try { const sp = document.getElementById('bootSplash'); if (sp) sp.remove(); } catch (e) {} });
   try { bindEvents(); } catch (e) { console.error('bindEvents failed', e); }
   initWindowDrag();
   await loadSettings();
@@ -951,6 +994,9 @@ async function boot() {
   switchView(startView);
 
   setTimeout(() => { try { prefetchPeripheral(); } catch (e) {} }, 1500);
+
+  // 首屏已渲染，移除启动骨架（定时器兜底，不依赖 rAF，避免窗口被遮挡时永不移除）
+  dropBootSplash();
 
   if (state.settings.autoScan) {
     setTimeout(() => { try { scanNet(); } catch (e) {} }, 900);

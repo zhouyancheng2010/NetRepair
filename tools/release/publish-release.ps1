@@ -83,4 +83,34 @@ if (-not $SkipPortable) {
   }
 }
 
+# 4) 生成并上传 SHA256 校验附件（失败仅警告，不中断发布）
+$shaTargets = @(
+  @{ Path = (Join-Path $root "dist-installer\安全卫士-$Version-安装包.exe"); Remote = "SafeCenter-$Version-Setup.exe" },
+  @{ Path = (Join-Path $root "dist-installer\安全卫士-$Version-安装包.msi"); Remote = "SafeCenter-$Version-Setup.msi" },
+  @{ Path = (Join-Path $root "dist-installer\SafeCenter-$Version-Portable.zip"); Remote = "SafeCenter-$Version-Portable.zip" }
+)
+foreach ($item in $shaTargets) {
+  try {
+    if (-not (Test-Path -LiteralPath $item.Path)) {
+      Write-Host "跳过 SHA256（不存在）: $($item.Path)" -ForegroundColor Yellow
+      continue
+    }
+
+    $hash = (Get-FileHash -LiteralPath $item.Path -Algorithm SHA256).Hash.ToLower()
+    $fileName = Split-Path -Leaf $item.Path
+    $shaPath = "$($item.Path).sha256"
+    $content = "$hash  $fileName"
+    [System.IO.File]::WriteAllText($shaPath, $content, (New-Object System.Text.UTF8Encoding($false)))
+
+    $shaName = "$($item.Remote).sha256"
+    $shaUri = "https://uploads.github.com/repos/$repo/releases/$($existing.id)/assets?name=" + [uri]::EscapeDataString($shaName)
+    $shaBytes = [System.IO.File]::ReadAllBytes($shaPath)
+    Write-Host "上传 $shaName ..."
+    $shaResp = Invoke-RestMethod -Uri $shaUri -Headers $headers -Method Post -Body $shaBytes -ContentType 'application/octet-stream' -TimeoutSec 120
+    Write-Host "  完成 -> $($shaResp.browser_download_url)"
+  } catch {
+    Write-Host "警告：SHA256 生成/上传失败（不影响发布）: $($_.Exception.Message)" -ForegroundColor Yellow
+  }
+}
+
 Write-Host "ALL DONE"

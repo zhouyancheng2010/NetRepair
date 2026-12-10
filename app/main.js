@@ -1544,6 +1544,23 @@ async function refreshPower() {
 
 /* ---------------- 在线更新（GitHub Release） ---------------- */
 const https = require('https');
+const updater = require('./updater');
+const audit = require('./audit');
+const diagnostics = require('./diagnostics');
+const compliance = require('./compliance');
+
+// 通用审计：对关键操作统一落盘（不侵入各 handler）
+const AUDITED_CHANNELS = new Set(['clean', 'fix', 'fixAll', 'usersAction', 'credAction', 'smbAction', 'startupAction', 'powerKill', 'qaRestore', 'qaImportRestore', 'cryptRun']);
+const __origIpcHandle = ipcMain.handle.bind(ipcMain);
+ipcMain.handle = (channel, fn) => __origIpcHandle(channel, async (event, req) => {
+  const res = await fn(event, req);
+  if (AUDITED_CHANNELS.has(channel)) {
+    try {
+      audit.log({ action: channel, target: String(JSON.stringify(req || {})).slice(0, 200), result: (res && res.ok === false) ? 'fail' : 'ok', detail: (res && res.error) || '' });
+    } catch (e) {}
+  }
+  return res;
+});
 const UPDATE_REPO = 'zhouyancheng2010/NetRepair';
 let updateCache = { latest: '', url: '', size: 0, notes: '', at: 0 };
 let updateDownloaded = '';
@@ -1568,6 +1585,22 @@ function httpsJson(url) {
       let buf = '';
       res.on('data', (d) => { buf += d; });
       res.on('end', () => { try { resolve(JSON.parse(buf)); } catch (e) { reject(new Error('返回不是 JSON')); } });
+    });
+    req.on('error', reject);
+    req.setTimeout(15000, () => req.destroy(new Error('请求超时')));
+  });
+}
+
+function httpsText(url) {
+  return new Promise((resolve, reject) => {
+    const req = https.get(url, { headers: { 'User-Agent': 'NetRepair-Updater' } }, (res) => {
+      if (res.statusCode >= 300 && res.headers.location) {
+        res.resume();
+        return httpsText(res.headers.location).then(resolve, reject);
+      }
+      let buf = '';
+      res.on('data', (d) => { buf += d; });
+      res.on('end', () => resolve(buf));
     });
     req.on('error', reject);
     req.setTimeout(15000, () => req.destroy(new Error('请求超时')));
@@ -1604,7 +1637,7 @@ async function autoCheckUpdate() {
     const rel = await httpsJson('https://api.github.com/repos/' + UPDATE_REPO + '/releases/latest');
     const latest = String(rel.tag_name || '').replace(/^v/i, '');
     const asset = (rel.assets || []).find(a => /Setup\.exe$/i.test(a.name || ''));
-    updateCache = { latest, url: asset ? asset.browser_download_url : '', size: asset ? asset.size : 0, notes: rel.body || '', at: Date.now() };
+    updateCache = { latest, url: asset ? asset.browser_download_url : '', size: asset ? asset.size : 0, notes: rel.body || '', shaUrl: updater.pickShaAsset(rel.assets || [], latest), at: Date.now() };
     const current = app.getVersion();
     if (cmpVersion(latest, current) > 0) {
       logLine('INFO', 'update available: ' + current + ' -> ' + latest);
@@ -1620,7 +1653,7 @@ ipcMain.handle('updateCheck', async () => {
     const rel = await httpsJson('https://api.github.com/repos/' + UPDATE_REPO + '/releases/latest');
     const latest = String(rel.tag_name || '').replace(/^v/i, '');
     const asset = (rel.assets || []).find(a => /Setup\.exe$/i.test(a.name || ''));
-    updateCache = { latest, url: asset ? asset.browser_download_url : '', size: asset ? asset.size : 0, notes: rel.body || '', at: Date.now() };
+    updateCache = { latest, url: asset ? asset.browser_download_url : '', size: asset ? asset.size : 0, notes: rel.body || '', shaUrl: updater.pickShaAsset(rel.assets || [], latest), at: Date.now() };
     const current = app.getVersion();
     return { ok: true, current, latest, hasUpdate: cmpVersion(latest, current) > 0, url: updateCache.url, size: updateCache.size, notes: updateCache.notes };
   } catch (e) {
@@ -1638,9 +1671,94 @@ ipcMain.handle('updateDownload', async (event) => {
     await downloadFile(updateCache.url, dest, (got, total) => {
       try { wc.send('update-progress', { got, total, pct: total ? Math.round(got * 100 / total) : 0 }); } catch (e) {}
     });
+    let verified = false;
+    if (updateCache.shaUrl) {
+      const txt = await httpsText(updateCache.shaUrl);
+      const expected = updater.parseShaFile(txt);
+      if (!expected) { try { fs.unlinkSync(dest); } catch (e) {} return { ok: false, error: '校验文件格式不正确，已取消安装' }; }
+      const v = await updater.verifyFile(dest, expected);
+      if (!v.ok) { try { fs.unlinkSync(dest); } catch (e) {} return { ok: false, error: '安装包校验失败（SHA256 不匹配），已删除下载文件' }; }
+      verified = true;
+    }
     updateDownloaded = dest;
-    return { ok: true, path: dest, size: fs.statSync(dest).size };
+    return { ok: true, path: dest, size: fs.statSync(dest).size, verified };
   } catch (e) { return { ok: false, error: e.message }; }
+});
+
+ipcMain.handle('diagExport', async () => {
+  try {
+    const dir = path.join(app.getPath('temp'), 'SafeCenter-Diag-' + Date.now());
+    fs.mkdirSync(dir, { recursive: true });
+    await diagnostics.writeSnapshot(path.join(dir, 'info.json'));
+    const copies = [
+      [path.join(app.getPath('appData'), 'safe-center', 'settings.json'), path.join(dir, 'settings.json')],
+      [path.join(app.getPath('appData'), 'safe-center', 'logs'), path.join(dir, 'logs')],
+      [path.join(app.getPath('appData'), 'safe-center', 'audit'), path.join(dir, 'audit')]
+    ];
+    for (const [src, dst] of copies) {
+      try {
+        if (!fs.existsSync(src)) continue;
+        if (fs.statSync(src).isDirectory()) fs.cpSync(src, dst, { recursive: true });
+        else fs.copyFileSync(src, dst);
+      } catch (e) {}
+    }
+    const zip = path.join(app.getPath('desktop'), 'SafeCenter-Diag-' + Date.now() + '.zip');
+    const r = await new Promise((resolve) => {
+      const { execFile } = require('child_process');
+      execFile('powershell.exe', ['-NoProfile', '-Command', 'Compress-Archive -Path "' + dir + '\*" -DestinationPath "' + zip + '" -Force'], { windowsHide: true }, (err) => resolve(!err));
+    });
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}
+    return { ok: r, file: zip };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+
+ipcMain.handle('updateFromFile', async () => {
+  try {
+    const r = await dialog.showOpenDialog(win, {
+      title: '选择升级安装包（exe/msi）',
+      properties: ['openFile'],
+      filters: [{ name: '安装包', extensions: ['exe', 'msi'] }]
+    });
+    if (r.canceled || !r.filePaths.length) return { ok: false, cancelled: true };
+    const file = r.filePaths[0];
+    let verified = false;
+    const sha = file + '.sha256';
+    if (fs.existsSync(sha)) {
+      const expected = updater.parseShaFile(fs.readFileSync(sha, 'utf8'));
+      const v = await updater.verifyFile(file, expected || '');
+      if (!v.ok) return { ok: false, error: '安装包校验失败（与 .sha256 不匹配）' };
+      verified = true;
+    }
+    const isMsi = /\.msi$/i.test(file);
+    const child = require('child_process').spawn(
+      isMsi ? 'msiexec.exe' : file,
+      isMsi ? ['/i', file, '/qn'] : ['/S'],
+      { detached: true, stdio: 'ignore' }
+    );
+    child.unref();
+    setTimeout(() => { try { isQuitting = true; app.quit(); } catch (e) {} }, 1500);
+    return { ok: true, file, verified };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+
+ipcMain.handle('auditExport', async () => {
+  const r = await dialog.showSaveDialog(win, {
+    title: '导出审计日志',
+    defaultPath: path.join(app.getPath('documents'), 'SafeCenter-Audit-' + Date.now() + '.json'),
+    filters: [{ name: 'JSON', extensions: ['json'] }]
+  });
+  if (r.canceled || !r.filePath) return { ok: false, cancelled: true };
+  return audit.exportTo(r.filePath);
+});
+
+ipcMain.handle('consentStatus', async () => {
+  const rec = compliance.getConsent();
+  return { ok: true, accepted: !!rec.accepted, record: rec, text: compliance.consentText() };
+});
+
+ipcMain.handle('consentAccept', async () => {
+  const rec = compliance.acceptConsent({ version: app.getVersion() });
+  return rec;
 });
 
 ipcMain.handle('updateInstall', async () => {
@@ -2198,6 +2316,11 @@ app.whenReady().then(() => {
   }
   setTimeout(() => { try { applyNetScanSchedule(); } catch (e) {} }, 2000);
   setTimeout(() => { autoCheckUpdate(); }, 6000);
+  // 网卡看护：安装计划任务（5 分钟一次），并立即自检一次
+  setTimeout(async () => {
+    try { await runPSJson('netguard-install.ps1', [], false); } catch (e) {}
+    try { await runPSJson('netguard.ps1', [], false); } catch (e) {}
+  }, 4000);
   setTimeout(() => { try { syncAutostart(); } catch (e) { logLine('ERROR', 'syncAutostart: ' + e.message); } }, 2500);
   if (!hiddenBoot) setTimeout(() => { try { createTray(); } catch (e) { logLine('ERROR', 'createTray: ' + e.message); } }, 1500);
   app.on('activate', () => {

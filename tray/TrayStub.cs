@@ -7,6 +7,9 @@ using System.Windows.Forms;
 
 internal static class TrayStub
 {
+    private static NotifyIcon _icon;
+    private static string _logFile;
+
     [STAThread]
     private static void Main()
     {
@@ -17,6 +20,7 @@ internal static class TrayStub
 
             string dir = AppDomain.CurrentDomain.BaseDirectory;
             string exe = Path.Combine(dir, "安全卫士.exe");
+            _logFile = Path.Combine(dir, "tray-watch.log");
 
             var menu = new ContextMenuStrip();
             menu.Items.Add("打开主界面", null, delegate { Launch(exe); });
@@ -24,12 +28,45 @@ internal static class TrayStub
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("退出托盘", null, delegate { Application.Exit(); });
 
-            var icon = new NotifyIcon();
-            icon.Icon = LoadIcon(dir);
-            icon.Text = "安全卫士";
-            icon.ContextMenuStrip = menu;
-            icon.Visible = true;
-            icon.DoubleClick += delegate { Launch(exe); };
+            _icon = new NotifyIcon();
+            _icon.Icon = LoadIcon(dir);
+            _icon.Text = "安全卫士";
+            _icon.ContextMenuStrip = menu;
+            _icon.Visible = true;
+            _icon.DoubleClick += delegate { Launch(exe); };
+
+            // 主程序运行时隐藏本托盘（避免双图标）；主程序退出后托盘一起退出
+            var watch = new Thread(delegate ()
+            {
+                bool everRan = false;
+                while (true)
+                {
+                    try
+                    {
+                        bool running = Process.GetProcessesByName("安全卫士").Length > 0;
+                        if (running)
+                        {
+                            if (_icon.Visible) { _icon.Visible = false; Log("hide (app running)"); }
+                            everRan = true;
+                        }
+                        else
+                        {
+                            if (everRan)
+                            {
+                                Log("app exited -> tray quits");
+                                _icon.Visible = false;
+                                Application.Exit();
+                                return;
+                            }
+                            if (!_icon.Visible) { _icon.Visible = true; Log("show"); }
+                        }
+                    }
+                    catch { }
+                    Thread.Sleep(1000);
+                }
+            });
+            watch.IsBackground = true;
+            watch.Start();
 
             // 勾选“开机后自动打开主界面”时存在该标记文件
             string marker = Path.Combine(
@@ -47,8 +84,8 @@ internal static class TrayStub
             }
 
             Application.Run();
-            icon.Visible = false;
-            icon.Dispose();
+            _icon.Visible = false;
+            _icon.Dispose();
         }
         catch (Exception ex)
         {
@@ -59,6 +96,12 @@ internal static class TrayStub
             }
             catch { }
         }
+    }
+
+    private static void Log(string msg)
+    {
+        try { File.AppendAllText(_logFile, DateTime.Now.ToString("HH:mm:ss") + " " + msg + Environment.NewLine); }
+        catch { }
     }
 
     private static Icon LoadIcon(string dir)

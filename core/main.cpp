@@ -576,14 +576,15 @@ static bool FixAdapter(std::string& msg) {
     std::string name = ni.adapterName.empty() ? "以太网" : ni.adapterName;
     std::wstring wn = ToWide(name);
 
-    RunCmd(L"ipconfig /release >nul 2>&1");
-    RunCmd(L"ipconfig /renew >nul 2>&1", &ec);
-    RunCmd(L"netsh interface set interface name=\"" + wn + L"\" admin=disabled >nul 2>&1");
-    Sleep(600);
+    // 安全策略：绝不禁用网卡（历史版本先禁用后启用，进程中断会导致断网）
     RunCmd(L"netsh interface set interface name=\"" + wn + L"\" admin=enabled >nul 2>&1");
-    Sleep(1500);
+    RunCmd(L"ipconfig /flushdns >nul 2>&1");
+    RunCmd(L"ipconfig /release >nul 2>&1");
+    Sleep(400);
+    RunCmd(L"ipconfig /renew >nul 2>&1", &ec);
+    Sleep(800);
     RunCmd(L"ipconfig /renew >nul 2>&1");
-    msg = "网卡 " + name + " 已重连并重新获取 IP";
+    msg = "网卡 " + name + " 已启用并重新获取 IP（不再执行禁用操作）";
     return true;
 }
 
@@ -4615,7 +4616,7 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     if (!args.empty() && args[0] == "--version") {
-        std::cout << "{\"version\":\"2.4.92\"}" << std::endl;
+        std::cout << "{\"version\":\"2.4.99\"}" << std::endl;
         WSACleanup();
         return 0;
     }

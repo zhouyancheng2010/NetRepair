@@ -8,6 +8,8 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
+</div>
+
   <div class="app">
     <aside class="rail">
       <div class="rail-brand">
@@ -143,7 +145,7 @@
       </nav>
 
       <div class="rail-foot">
-        <span class="pill subtle" id="verPill">v2.4.92</span>
+        <span class="pill subtle" id="verPill">v2.4.99</span>
       </div>
     </aside>
 
@@ -823,6 +825,18 @@
 
               <div class="set-row">
                 <div class="set-info">
+                  <div class="set-name">运维工具</div>
+                  <div class="set-desc">导出诊断包、导出审计日志、从本地安装包升级（内网可用）</div>
+                </div>
+                <div style="display:flex;gap:8px;align-items:center">
+                  <button class="btn ghost small" id="btnDiagExport">导出诊断包</button>
+                  <button class="btn ghost small" id="btnAuditExport">导出审计</button>
+                  <button class="btn small" id="btnOfflineUpdate">离线升级</button>
+                </div>
+              </div>
+
+              <div class="set-row">
+                <div class="set-info">
                   <div class="set-name">软件更新</div>
                   <div class="set-desc">当前 <b id="updCur">-</b> · 最新 <b id="updLatest">-</b> <span id="updState"></span></div>
                 </div>
@@ -957,7 +971,7 @@
             <div class="set-group">
               <div class="set-group-title">关于</div>
               <div class="about-grid">
-                <div class="about-item"><span>版本</span><b id="aboutVer">2.4.92</b></div>
+                <div class="about-item"><span>版本</span><b id="aboutVer">2.4.99</b></div>
                 <div class="about-item"><span>构建时间</span><b id="aboutBuild">—</b></div>
                 <div class="about-item"><span>核心</span><b>Native C++ (Win32)</b></div>
                 <div class="about-item"><span>后端</span><b id="aboutCore">检测中…</b></div>
