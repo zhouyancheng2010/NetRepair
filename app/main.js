@@ -1548,12 +1548,17 @@ const updater = require('./updater');
 const audit = require('./audit');
 const diagnostics = require('./diagnostics');
 const compliance = require('./compliance');
+const errorsMod = require('./errors');
+const recovery = require('./recovery');
 
 // 通用审计：对关键操作统一落盘（不侵入各 handler）
 const AUDITED_CHANNELS = new Set(['clean', 'fix', 'fixAll', 'usersAction', 'credAction', 'smbAction', 'startupAction', 'powerKill', 'qaRestore', 'qaImportRestore', 'cryptRun']);
 const __origIpcHandle = ipcMain.handle.bind(ipcMain);
 ipcMain.handle = (channel, fn) => __origIpcHandle(channel, async (event, req) => {
   const res = await fn(event, req);
+  if (res && typeof res === 'object' && res.ok === false && !res.userMessage) {
+    try { res.userMessage = errorsMod.toUserMessage(res.error || res.detail || '操作失败'); } catch (e) {}
+  }
   if (AUDITED_CHANNELS.has(channel)) {
     try {
       audit.log({ action: channel, target: String(JSON.stringify(req || {})).slice(0, 200), result: (res && res.ok === false) ? 'fail' : 'ok', detail: (res && res.error) || '' });
@@ -1683,6 +1688,18 @@ ipcMain.handle('updateDownload', async (event) => {
     updateDownloaded = dest;
     return { ok: true, path: dest, size: fs.statSync(dest).size, verified };
   } catch (e) { return { ok: false, error: e.message }; }
+});
+
+ipcMain.handle('recoveryList', async () => {
+  try { return { ok: true, items: await recovery.list({ limit: 200 }) }; } catch (e) { return { ok: false, error: e.message }; }
+});
+
+ipcMain.handle('recoveryRestore', async (event, id) => {
+  try { return await recovery.restore(String(id || '')); } catch (e) { return { ok: false, error: e.message }; }
+});
+
+ipcMain.handle('recoveryPurge', async (event, opts) => {
+  try { return await recovery.purge(opts || {}); } catch (e) { return { ok: false, error: e.message }; }
 });
 
 ipcMain.handle('diagExport', async () => {
