@@ -6,6 +6,18 @@
         content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:" />
   <title>安全卫士</title>
   <link rel="stylesheet" href="style.css" />
+<style>
+  html[data-theme="dark"] body { background:#12161c; color:#d7dde6; }
+  html[data-theme="dark"] .rail { background:#0e1319; border-right-color:#1e2630; }
+  html[data-theme="dark"] .nav-item { color:#aab4c2; }
+  html[data-theme="dark"] .nav-item.active { background:#1b2635; color:#e6edf7; }
+  html[data-theme="dark"] .card, html[data-theme="dark"] .panel, html[data-theme="dark"] .set-row { background:#161c24; border-color:#232c38; }
+  html[data-theme="dark"] .page-title, html[data-theme="dark"] .set-name, html[data-theme="dark"] b { color:#e6edf7; }
+  html[data-theme="dark"] .set-desc, html[data-theme="dark"] .hint, html[data-theme="dark"] td, html[data-theme="dark"] th { color:#9fabb9; }
+  html[data-theme="dark"] input, html[data-theme="dark"] select, html[data-theme="dark"] textarea { background:#0f151c; color:#d7dde6; border-color:#2a3542; }
+  html[data-theme="dark"] table tr:hover { background:#1a2330; }
+  html[data-theme="dark"] .toast { background:#1b2430; color:#e6edf7; }
+</style>
 </head>
 <body>
 </div>
@@ -145,7 +157,7 @@
       </nav>
 
       <div class="rail-foot">
-        <span class="pill subtle" id="verPill">v2.4.106</span>
+        <span class="pill subtle" id="verPill">v2.4.107</span>
       </div>
     </aside>
 
@@ -825,6 +837,14 @@
 
               <div class="set-row">
                 <div class="set-info">
+                  <div class="set-name">外观</div>
+                  <div class="set-desc">深色模式（适合夜间与低亮度环境）</div>
+                </div>
+                <label class="switch"><input type="checkbox" id="setDarkTheme" /><span class="slider"></span></label>
+              </div>
+
+              <div class="set-row">
+                <div class="set-info">
                   <div class="set-name">运维工具</div>
                   <div class="set-desc">导出诊断包、导出审计日志、从本地安装包升级（内网可用）</div>
                 </div>
@@ -837,6 +857,7 @@
                   <button class="btn ghost small" id="btnQuarantine">隔离区</button>
                   <button class="btn small" id="btnDeepClean">深度清理</button>
                   <button class="btn ghost small" id="btnDockerReclaim">Docker 回收</button>
+                  <button class="btn ghost small" id="btnTasks">任务中心</button>
                 </div>
               </div>
 
@@ -976,7 +997,7 @@
             <div class="set-group">
               <div class="set-group-title">关于</div>
               <div class="about-grid">
-                <div class="about-item"><span>版本</span><b id="aboutVer">2.4.106</b></div>
+                <div class="about-item"><span>版本</span><b id="aboutVer">2.4.107</b></div>
                 <div class="about-item"><span>构建时间</span><b id="aboutBuild">—</b></div>
                 <div class="about-item"><span>核心</span><b>Native C++ (Win32)</b></div>
                 <div class="about-item"><span>后端</span><b id="aboutCore">检测中…</b></div>

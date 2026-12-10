@@ -671,6 +671,11 @@ function bindEvents() {
     if (res && res.cancelled) return;
     toast(res && res.ok ? '审计日志已导出（' + res.count + ' 条）' : ('导出失败：' + ((res && res.error) || '')), res && res.ok ? 'ok' : 'err');
   });
+  updBind('setDarkTheme', 'change', async (e) => {
+    applyTheme(e.target.checked);
+    await window.api.setSettings({ darkTheme: !!e.target.checked });
+  });
+  updBind('btnTasks', 'click', openTaskPanel);
   updBind('btnDockerReclaim', 'click', async () => {
     if (!window.confirm('Docker 磁盘回收会先统计，确认后执行 prune 并压缩 vhdx。\n\n执行前需关闭 Docker Desktop，过程约 3-10 分钟，继续？')) return;
     toast('正在回收 Docker 磁盘，请稍候…', 'ok');
@@ -1021,6 +1026,7 @@ async function boot() {
   window.addEventListener('unhandledrejection', () => { try { const sp = document.getElementById('bootSplash'); if (sp) sp.remove(); } catch (e) {} });
   try { bindEvents(); } catch (e) { console.error('bindEvents failed', e); }
   initWindowDrag();
+  applyTheme(!!state.settings.darkTheme);
   await loadSettings();
   applySavedSysCols();
 
@@ -4077,4 +4083,42 @@ async function openQuarantine() {
     toast(r3 && r3.ok ? ('已清理 ' + r3.removed + ' 项，释放 ' + (r3.freedBytes / 1048576).toFixed(1) + ' MB') : ('清理失败：' + ((r3 && (r3.userMessage || r3.error)) || '')), r3 && r3.ok ? 'ok' : 'err');
     if (r3 && r3.ok) { mask.remove(); openQuarantine(); }
   });
+}
+
+
+function applyTheme(dark) {
+  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+}
+
+async function openTaskPanel() {
+  const res = await window.api.tasksList();
+  const mask = document.createElement('div');
+  mask.style.cssText = 'position:fixed;inset:0;z-index:9998;background:rgba(15,23,42,.38);display:flex;align-items:center;justify-content:center';
+  const box = document.createElement('div');
+  box.style.cssText = 'width:680px;max-height:70vh;overflow:auto;background:var(--panel,#fff);border-radius:14px;padding:16px 18px;box-shadow:0 18px 60px rgba(0,0,0,.25)';
+  const head = document.createElement('div');
+  head.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:10px';
+  const title = document.createElement('b');
+  title.textContent = (res && res.summary) || '任务中心';
+  const close = document.createElement('button');
+  close.className = 'btn ghost small';
+  close.textContent = '关闭';
+  close.addEventListener('click', () => mask.remove());
+  head.append(title, close);
+  const body = document.createElement('div');
+  body.style.cssText = 'font-size:12px;color:#7a8699';
+  body.textContent = res && res.vm && res.vm.total ? '' : '暂无任务（长任务执行时会出现在这里）';
+  if (res && res.vm && res.vm.rows) {
+    const table = document.createElement('table');
+    table.style.cssText = 'width:100%;border-collapse:collapse;font-size:12px';
+    table.innerHTML = '<thead><tr><th align="left">任务</th><th>状态</th><th>进度</th><th>耗时</th></tr></thead>';
+    const tb = document.createElement('tbody');
+    tb.innerHTML = res.vm.rows.map(x => '<tr><td style="padding:6px 4px">' + String(x.label).replace(/[<>&"]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c])) + '</td><td align="center">' + x.stateText + '</td><td align="center">' + x.progress + '%</td><td align="center">' + x.elapsedText + '</td></tr>').join('');
+    table.append(tb);
+    body.append(table);
+  }
+  box.append(head, body);
+  mask.append(box);
+  document.body.append(mask);
+  mask.addEventListener('click', (e) => { if (e.target === mask) mask.remove(); });
 }
