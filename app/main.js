@@ -1551,6 +1551,8 @@ const compliance = require('./compliance');
 const errorsMod = require('./errors');
 const recovery = require('./recovery');
 const cleaner = require('./cleaner');
+const taskCenter = require('./task-center');
+const taskStore = require('./tasks');
 
 // 通用审计：对关键操作统一落盘（不侵入各 handler）
 const AUDITED_CHANNELS = new Set(['clean', 'fix', 'fixAll', 'usersAction', 'credAction', 'smbAction', 'startupAction', 'powerKill', 'qaRestore', 'qaImportRestore', 'cryptRun']);
@@ -1689,6 +1691,18 @@ ipcMain.handle('updateDownload', async (event) => {
     updateDownloaded = dest;
     return { ok: true, path: dest, size: fs.statSync(dest).size, verified };
   } catch (e) { return { ok: false, error: e.message }; }
+});
+
+ipcMain.handle('dockerReclaim', async (event, opts) => {
+  const args = [];
+  if (opts && opts.apply) args.push('-Apply');
+  if (opts && opts.pruneAll) args.push('-PruneAll');
+  return runPSJson('docker-reclaim.ps1', args, true);
+});
+
+ipcMain.handle('tasksList', async () => {
+  try { return { ok: true, vm: taskCenter.buildViewModel(taskStore.list()), summary: taskCenter.summarize(taskStore.list()) }; }
+  catch (e) { return { ok: false, error: e.message }; }
 });
 
 ipcMain.handle('deepCleanScan', async () => {

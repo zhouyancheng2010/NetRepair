@@ -671,6 +671,13 @@ function bindEvents() {
     if (res && res.cancelled) return;
     toast(res && res.ok ? '审计日志已导出（' + res.count + ' 条）' : ('导出失败：' + ((res && res.error) || '')), res && res.ok ? 'ok' : 'err');
   });
+  updBind('btnDockerReclaim', 'click', async () => {
+    if (!window.confirm('Docker 磁盘回收会先统计，确认后执行 prune 并压缩 vhdx。\n\n执行前需关闭 Docker Desktop，过程约 3-10 分钟，继续？')) return;
+    toast('正在回收 Docker 磁盘，请稍候…', 'ok');
+    const r = await window.api.dockerReclaim({ apply: true });
+    if (r && r.ok) toast('Docker 回收完成：释放 ' + (r.freedGB || 0) + ' GB', 'ok');
+    else toast('回收失败：' + ((r && (r.userMessage || (r.notes && r.notes[0]) || r.error)) || '未知原因'), 'err');
+  });
   updBind('btnDeepClean', 'click', async () => {
     const s = await window.api.deepCleanScan();
     if (!s || !s.ok) { toast('扫描失败：' + ((s && (s.userMessage || s.error)) || ''), 'err'); return; }
