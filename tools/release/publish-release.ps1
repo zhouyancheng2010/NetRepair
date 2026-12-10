@@ -45,16 +45,18 @@ function Get-ReleaseAssetList {
   }
 }
 
-# 同名附件先删后传：避免 GitHub 上传中断后留下 0 字节/悬挂附件
+# 删除同名旧附件（新附件上传成功并改名后再调用；KeepId 用于排除"刚上传的这一个"）
 function Remove-ExistingReleaseAsset {
   param(
     [Parameter(Mandatory = $true)][string]$ReleaseId,
-    [Parameter(Mandatory = $true)][string]$AssetName
+    [Parameter(Mandatory = $true)][string]$AssetName,
+    [string]$KeepId = ''
   )
   $assets = @(Get-ReleaseAssetList -ReleaseId $ReleaseId)
   foreach ($asset in $assets) {
     if ($null -eq $asset) { continue }
     if ($asset.name -ne $AssetName) { continue }
+    if ($KeepId -and ([string]$asset.id -eq $KeepId)) { continue }
     Write-Host ("  发现同名旧附件，先删除：{0}（id={1}，{2} 字节）" -f $asset.name, $asset.id, $asset.size)
     try {
       Invoke-RestMethod -Uri ("https://api.github.com/repos/{0}/releases/assets/{1}" -f $repo, $asset.id) -Headers $apiHeaders -Method Delete -TimeoutSec 60 | Out-Null
@@ -204,8 +206,8 @@ function Publish-ReleaseAsset {
     return $false
   }
 
-  # 新附件已就位，删除同名旧附件
-  Remove-ExistingReleaseAsset -ReleaseId $ReleaseId -AssetName $AssetName
+  # 新附件已就位，删除同名旧附件（排除刚改名的这一个，否则会把新上传的删掉）
+  Remove-ExistingReleaseAsset -ReleaseId $ReleaseId -AssetName $AssetName -KeepId ([string]$resp.id)
   return $true
 }
 
@@ -229,21 +231,29 @@ $body = @"
 "@
 
 # 0) 打 tag 并推送：tag 必须指向当前 HEAD，且不能强推（旧实现 git tag -f + push -f，失败还继续发 Release）
-$head = (git rev-parse HEAD 2>$null | Out-String).Trim()
-if (-not $head) { throw '无法读取当前 HEAD（不在 git 仓库里？）' }
-$existingTag = (git rev-parse -q --verify ("refs/tags/" + $tag) 2>$null | Out-String).Trim()
-if ($existingTag) {
-  if ($existingTag -ne $head) {
-    throw "tag $tag 已存在且指向 $existingTag（当前 HEAD $head）；请先处理旧 tag，或换个版本号"
+# 注意：Windows PowerShell 5.1 会把原生命令的 stderr 当成 ErrorRecord，配合 $ErrorActionPreference='Stop'
+# 会导致 git push 的进度输出直接抛异常 → 这里临时放宽，只按退出码判断。
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+try {
+  $head = (git rev-parse HEAD 2>$null | Out-String).Trim()
+  if (-not $head) { throw '无法读取当前 HEAD（不在 git 仓库里？）' }
+  $existingTag = (git rev-parse -q --verify ("refs/tags/" + $tag) 2>$null | Out-String).Trim()
+  if ($existingTag) {
+    if ($existingTag -ne $head) {
+      throw "tag $tag 已存在且指向 $existingTag（当前 HEAD $head）；请先处理旧 tag，或换个版本号"
+    }
+    Write-Host "tag $tag 已存在且指向当前 HEAD，跳过创建"
+  } else {
+    git tag $tag 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "git tag 失败（退出码 $LASTEXITCODE）" }
   }
-  Write-Host "tag $tag 已存在且指向当前 HEAD，跳过创建"
-} else {
-  git tag $tag 2>$null | Out-Null
-  if ($LASTEXITCODE -ne 0) { throw "git tag 失败（退出码 $LASTEXITCODE）" }
+  git -c http.proxy= -c https.proxy= push origin $tag 2>&1 | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "git push tag 失败（退出码 $LASTEXITCODE）" }
+  Write-Host "tag 已推送: $tag -> $head"
+} finally {
+  $ErrorActionPreference = $prevEap
 }
-git -c http.proxy= -c https.proxy= push origin $tag 2>$null | Out-Null
-if ($LASTEXITCODE -ne 0) { throw "git push tag 失败（退出码 $LASTEXITCODE）" }
-Write-Host "tag 已推送: $tag -> $head"
 
 # 1) 创建或复用 release（仅元数据，仍用 REST；附件上传全部走 curl.exe）
 $existing = $null
