@@ -671,6 +671,18 @@ function bindEvents() {
     if (res && res.cancelled) return;
     toast(res && res.ok ? '审计日志已导出（' + res.count + ' 条）' : ('导出失败：' + ((res && res.error) || '')), res && res.ok ? 'ok' : 'err');
   });
+  updBind('btnDeepClean', 'click', async () => {
+    const s = await window.api.deepCleanScan();
+    if (!s || !s.ok) { toast('扫描失败：' + ((s && (s.userMessage || s.error)) || ''), 'err'); return; }
+    const items = (s.items || []).filter(i => i.bytes > 0).slice(0, 8);
+    if (!items.length) { toast('没有可清理的缓存', 'ok'); return; }
+    const mb = (b) => (b / 1048576).toFixed(0) + ' MB';
+    const total = items.reduce((a, b) => a + b.bytes, 0);
+    const list = items.map(i => '· ' + i.label + '  ' + mb(i.bytes)).join('\n');
+    if (!window.confirm('可清理 ' + mb(total) + '：\n\n' + list + '\n\n确定清理这些缓存？')) return;
+    const r = await window.api.deepCleanRun(items.map(i => i.key));
+    toast(r && r.ok ? ('已释放 ' + (r.freed / 1073741824).toFixed(2) + ' GB') : ('清理失败：' + ((r && (r.userMessage || r.error)) || '')), r && r.ok ? 'ok' : 'err');
+  });
   updBind('btnQuarantine', 'click', openQuarantine);
   updBind('btnSettingsExport', 'click', async () => {
     const res = await window.api.settingsExport();

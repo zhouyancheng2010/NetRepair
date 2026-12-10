@@ -1550,6 +1550,7 @@ const diagnostics = require('./diagnostics');
 const compliance = require('./compliance');
 const errorsMod = require('./errors');
 const recovery = require('./recovery');
+const cleaner = require('./cleaner');
 
 // 通用审计：对关键操作统一落盘（不侵入各 handler）
 const AUDITED_CHANNELS = new Set(['clean', 'fix', 'fixAll', 'usersAction', 'credAction', 'smbAction', 'startupAction', 'powerKill', 'qaRestore', 'qaImportRestore', 'cryptRun']);
@@ -1688,6 +1689,14 @@ ipcMain.handle('updateDownload', async (event) => {
     updateDownloaded = dest;
     return { ok: true, path: dest, size: fs.statSync(dest).size, verified };
   } catch (e) { return { ok: false, error: e.message }; }
+});
+
+ipcMain.handle('deepCleanScan', async () => {
+  try { return { ok: true, items: cleaner.scan() }; } catch (e) { return { ok: false, error: e.message }; }
+});
+
+ipcMain.handle('deepCleanRun', async (event, keys) => {
+  try { return cleaner.clean(keys || []); } catch (e) { return { ok: false, error: e.message }; }
 });
 
 ipcMain.handle('recoveryList', async () => {

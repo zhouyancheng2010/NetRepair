@@ -117,6 +117,8 @@ contextBridge.exposeInMainWorld('api', {
   updateInstall: () => ipcRenderer.invoke('updateInstall'),
   updateFromFile: () => ipcRenderer.invoke('updateFromFile'),
   diagExport: () => ipcRenderer.invoke('diagExport'),
+  deepCleanScan: () => ipcRenderer.invoke('deepCleanScan'),
+  deepCleanRun: (keys) => ipcRenderer.invoke('deepCleanRun', keys),
   recoveryList: () => ipcRenderer.invoke('recoveryList'),
   recoveryRestore: (id) => ipcRenderer.invoke('recoveryRestore', id),
   recoveryPurge: (opts) => ipcRenderer.invoke('recoveryPurge', opts),
