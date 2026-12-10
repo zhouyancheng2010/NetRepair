@@ -43,6 +43,7 @@ function create(type, label) {
     finishedAt: null,
     result: null,
     error: null,
+    cancellable: false,
   };
   tasks.set(id, task);
   return snapshot(task);
@@ -106,6 +107,20 @@ function isCancelled(id) {
   return Boolean(task && task.state === 'cancelled');
 }
 
+/**
+ * 标记任务是否真的可取消（只有拿到子进程句柄的任务才能）。
+ * 界面据此决定要不要显示“取消”按钮，避免“点了取消但实际还在跑”。
+ * @param {string} id 任务 id
+ * @param {boolean} on 是否可取消
+ * @returns {object|null} 快照；任务不存在时返回 null
+ */
+function setCancellable(id, on) {
+  const task = tasks.get(id);
+  if (!task) return null;
+  task.cancellable = !!on;
+  return snapshot(task);
+}
+
 // 按开始时间倒序；Map 保持插入顺序，倒序即为后建任务在前
 function list() {
   return Array.from(tasks.values())
@@ -125,6 +140,28 @@ function clearFinished() {
   return removed;
 }
 
+/**
+ * 只保留最近 limit 条终态任务（运行中的任务一律保留）。
+ * 终态任务按创建顺序排列，先删最旧的。limit 非法时按 20 处理。
+ * @param {number} [limit=20] 保留条数
+ * @returns {number} 移除数量
+ */
+function prune(limit) {
+  const num = Number(limit);
+  const max = Number.isFinite(num) ? Math.max(0, Math.floor(num)) : 20;
+  const finished = [];
+  for (const [id, task] of tasks) {
+    if (FINISHED_STATES.has(task.state)) finished.push(id);
+  }
+  const extra = finished.length - max;
+  let removed = 0;
+  for (let i = 0; i < extra; i += 1) {
+    tasks.delete(finished[i]);
+    removed += 1;
+  }
+  return removed;
+}
+
 module.exports = {
   create,
   update,
@@ -132,6 +169,8 @@ module.exports = {
   fail,
   cancel,
   isCancelled,
+  setCancellable,
   list,
   clearFinished,
+  prune,
 };

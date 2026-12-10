@@ -1,0 +1,190 @@
+{
+  "ok": true,
+  "passed": 13,
+  "total": 13,
+  "results": [
+    {
+      "id": "A9-01",
+      "name": "名称表头：升序 → 降序 → 恢复原序（含 aria-sort）",
+      "ok": true,
+      "detail": {
+        "checks": {
+          "ascAria": true,
+          "descAria": true,
+          "noneAria": true,
+          "ascOrder": true,
+          "descOrder": true,
+          "noneOrder": true,
+          "noneStateCleared": true
+        },
+        "rows": 20
+      }
+    },
+    {
+      "id": "A9-02",
+      "name": "筛选框输入 Win：仅剩命中项，计数同步",
+      "ok": true,
+      "detail": {
+        "before": "共 741 条",
+        "after": "共 100 条",
+        "rows": 20
+      }
+    },
+    {
+      "id": "A9-06",
+      "name": "Tab 聚焦表头 + Enter 排序，aria-sort 更新",
+      "ok": true,
+      "detail": {
+        "keyboard": {
+          "active": true,
+          "aria": "ascending"
+        },
+        "rows": 20,
+        "order": [
+          "安全中心",
+          "更新 Orchestrator 服务",
+          "家长控制"
+        ],
+        "ascending": true
+      }
+    },
+    {
+      "id": "A9-07",
+      "name": "数据为空显示「暂无数据」，分页隐藏",
+      "ok": true,
+      "detail": {
+        "empty": "暂无数据",
+        "pagerHidden": true,
+        "rows": 0
+      }
+    },
+    {
+      "id": "A9-03",
+      "name": "切到第 2 页 → 切走再回来，页码保留（已记忆）",
+      "ok": true,
+      "detail": {
+        "pageBefore": "第 2/38 页",
+        "pageAfter": "第 2/38 页"
+      }
+    },
+    {
+      "id": "A9-04",
+      "name": "排序后点「结束」命中的是当前行 PID",
+      "ok": true,
+      "detail": {
+        "row": {
+          "pid": "68",
+          "name": "ai-agent.exe"
+        },
+        "confirm": "结束进程「ai-agent.exe」（PID 68）？\n\n未保存的数据会丢失；系统关键进程会被后端拒绝。"
+      }
+    },
+    {
+      "id": "A9-05",
+      "name": "勾选 3 项 → 排序/翻页后仍是这 3 个路径",
+      "ok": true,
+      "detail": {
+        "picked": [
+          "C:\\fake\\alpha.bin",
+          "C:\\fake\\bravo.bin",
+          "C:\\fake\\echo.bin"
+        ],
+        "afterPicked": [
+          "C:\\fake\\alpha.bin",
+          "C:\\fake\\bravo.bin",
+          "C:\\fake\\echo.bin"
+        ],
+        "pickedRows": 3,
+        "footer": "已选 3 项 · 1.1 GB"
+      }
+    },
+    {
+      "id": "A4-01",
+      "name": "网络检测出现在任务面板并最终「已完成」",
+      "ok": true,
+      "detail": {
+        "during": {
+          "label": "网络检测",
+          "state": "进行中",
+          "progress": "0%"
+        },
+        "afterProgress": "100%"
+      }
+    },
+    {
+      "id": "A4-02",
+      "name": "垃圾扫描进度百分比变化并收敛到 100",
+      "ok": true,
+      "detail": {
+        "samples": [
+          94.74,
+          94.74,
+          94.74,
+          94.74,
+          94.74,
+          97.37,
+          97.37,
+          100
+        ],
+        "last": {
+          "state": "done",
+          "progress": 100
+        }
+      }
+    },
+    {
+      "id": "A4-03",
+      "name": "取消运行中任务：状态「已取消」且子进程结束",
+      "ok": true,
+      "detail": {
+        "id": "task-1796889391939-73",
+        "cancel": {
+          "ok": true,
+          "error": ""
+        },
+        "resError": "TASK_CANCELLED",
+        "state": "cancelled",
+        "stateText": "已取消"
+      }
+    },
+    {
+      "id": "A4-04",
+      "name": "连续任务按开始时间倒序、无重复",
+      "ok": true,
+      "detail": {
+        "count": 20,
+        "unique": true,
+        "sortedDesc": true,
+        "labels": [
+          "网络检测",
+          "网络检测",
+          "网络检测",
+          "大文件扫描（C:，>300MB）"
+        ]
+      }
+    },
+    {
+      "id": "A9-P1",
+      "name": "页面切换 ≤1s（系统 / 清理 / 大文件）",
+      "ok": true,
+      "detail": {
+        "sys": 3,
+        "clean": 0,
+        "big": 0
+      }
+    },
+    {
+      "id": "A9-RB",
+      "name": "?legacy-table=1 完全退回旧渲染（组件不挂载）",
+      "ok": true,
+      "detail": {
+        "legacyFlag": true,
+        "widgetMounted": false,
+        "rows": 357,
+        "pager": 0,
+        "oldResizeGrips": 6
+      }
+    }
+  ],
+  "exceptions": []
+}

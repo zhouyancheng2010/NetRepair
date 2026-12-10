@@ -16,6 +16,7 @@ const state = {
   fixing: false,
   clean: null,
   cleanBusy: false,
+  cleanRunning: false,
   settings: { autoScan: true, showAdvanced: true, confirmClean: false, closeToTray: true }
 };
 
@@ -451,7 +452,9 @@ function updateCleanProgress(p) {
   if (box.classList.contains('indeterminate')) box.classList.remove('indeterminate');
   const pct = p.total ? Math.round((p.done / p.total) * 100) : 0;
   $('cleanBar').style.width = pct + '%';
-  $('cleanProgressText').textContent = `正在扫描 ${pct}% · ${p.label}`;
+  // 同一根进度条既用于扫描也用于清理，文案跟着当前动作走
+  const verb = state.cleanBusy && state.cleanRunning ? '正在清理' : '正在扫描';
+  $('cleanProgressText').textContent = `${verb} ${pct}% · ${p.label}`;
 }
 
 function hideCleanProgress() {
@@ -466,6 +469,12 @@ async function loadClean() {
   $('btnCleanRescan').disabled = true;
   try {
     const res = await window.api.cleanScan();
+    if (res && res.cancelled) {
+      $('cleanMeta').textContent = '已取消扫描';
+      $('cleanList').innerHTML = '<div class="empty-tip">已取消扫描，可点击「重新扫描」</div>';
+      $('cleanTotalSize').textContent = '--';
+      return;
+    }
     if (res && res.error) {
       $('cleanMeta').textContent = '扫描失败：' + (res.detail || res.error);
       $('cleanList').innerHTML = '<div class="empty-tip">扫描失败，请重试</div>';
@@ -513,6 +522,7 @@ async function doClean() {
   }
 
   state.cleanBusy = true;
+  state.cleanRunning = true;
   $('btnClean').disabled = true;
   $('btnClean').textContent = '清理中…';
   $('cleanMeta').textContent = '正在清理，请稍候…';
@@ -520,7 +530,9 @@ async function doClean() {
 
   try {
     const res = await window.api.clean(sel.map(s => s.id));
-    if (res.error) {
+    if (res && res.cancelled) {
+      toast('已取消清理', 'err');
+    } else if (res.error) {
       toast(explainError(res), 'err');
     } else {
       const freed = res.freedBytes || 0;
@@ -531,6 +543,7 @@ async function doClean() {
     toast('清理异常：' + e.message, 'err');
   } finally {
     state.cleanBusy = false;
+    state.cleanRunning = false;
     $('btnClean').textContent = '立即清理';
     hideCleanProgress();
     updateCleanFooter();
@@ -818,10 +831,21 @@ function bindEvents() {
 
   // 系统（进程 / 服务）
   document.querySelectorAll('.sys-tab').forEach(t => t.addEventListener('click', () => switchSysTab(t.dataset.tab)));
-  $('sysSearch').addEventListener('input', () => { sysState.query = $('sysSearch').value.trim(); renderSys(); });
+  $('sysSearch').addEventListener('input', () => {
+    sysState.query = $('sysSearch').value.trim();
+    if (!useWidgets()) { renderSys(); return; }
+    // 组件负责 300ms 防抖；两个 Tab 的组件共用同一个搜索框
+    ['proc', 'svc'].forEach((kind) => {
+      const ctrl = tableState[kind];
+      if (ctrl) ctrl.scheduleQuery(sysState.query);
+    });
+  });
   $('sysFilter').addEventListener('change', () => { sysState.filter = $('sysFilter').value; renderSys(); });
   $('btnSysRefresh').addEventListener('click', () => loadSys(true));
-  document.querySelectorAll('.sys-thead span.sortable').forEach(sp => sp.addEventListener('click', () => sortSys(sp.dataset.sort)));
+  // 表头点击：组件模式下由 table-widget.js 统一接管（含键盘与 aria-sort）
+  if (!useWidgets()) {
+    document.querySelectorAll('.sys-thead span.sortable').forEach(sp => sp.addEventListener('click', () => sortSys(sp.dataset.sort)));
+  }
   initColResize();
 
   // 共享
@@ -937,6 +961,13 @@ function bindEvents() {
   $('btnBigClean').addEventListener('click', cleanBig);
   $('bigChkAll').addEventListener('change', (e) => {
     const on = e.target.checked;
+    const ctrl = useWidgets() ? tableState.big : null;
+    if (ctrl) {
+      // 勾选：选中当前筛选结果；取消：清空全部选择（含被筛选隐藏的项），避免残留不可见选中
+      if (on) ctrl.selectAll(true);
+      else ctrl.clearSelection();
+      return;
+    }
     bigPicked.clear();
     bigItems.forEach(it => { if (on) bigPicked.add(it.path); });
     document.querySelectorAll('#bigList .big-row').forEach((row) => {
@@ -1103,11 +1134,41 @@ function initWindowDrag() {
   window.addEventListener('blur', end);
   document.addEventListener('visibilitychange', () => { if (document.hidden) end(); });
 }
+/* ---------------- 公共表格组件（table-widget.js 接线） ---------------- */
+// A9：系统服务 / 进程 / 大文件三个长列表共用排序、筛选、分页、勾选。
+// 回滚开关：页面 URL 带 ?legacy-table=1 时完全退回旧的逐行渲染（组件不参与）。
+const tableState = { proc: null, svc: null, big: null };
+
+function legacyTableEnabled() {
+  try {
+    const search = String((window.location && window.location.search) || '');
+    return /(?:^|[?&])legacy-table=1(?:&|$)/.test(search);
+  } catch (e) { return false; }
+}
+
+function widgetApi() {
+  return (typeof window !== 'undefined' && window.TableWidget) || null;
+}
+
+/** 是否走新表格组件（组件脚本缺失或带回滚参数时退回旧渲染）。 */
+function useWidgets() {
+  return !legacyTableEnabled() && !!widgetApi();
+}
+
+/** 造一个带类名的 div（表格单元格统一走 DOM API，不拼 HTML）。 */
+function cellDiv(className) {
+  const node = document.createElement('div');
+  node.className = className;
+  return node;
+}
+
 /* ---------------- 大文件 ---------------- */
 let bigInited = false;
 let bigBusy = false;
 let bigItems = [];
 let bigPicked = new Set();
+
+const BIG_HINT_DEFAULT = '扫描磁盘上体积最大的文件；勾选后「移到回收站」，可随时还原';
 
 async function initBigView() {
   if (bigInited) return;
@@ -1125,14 +1186,109 @@ async function initBigView() {
   } catch (e) { /* ignore */ }
 }
 
+/** 大文件列表列定义（勾选列由组件按 selectable 选项自动插在最前）。 */
+const BIG_COLUMNS = [
+  {
+    key: 'bytes', label: '大小', type: 'number', sortable: true, align: 'right',
+    render: (it) => {
+      const d = cellDiv('big-size');
+      d.textContent = fmtSize(it.bytes);
+      return d;
+    }
+  },
+  {
+    key: 'path', label: '路径', type: 'string', sortable: true,
+    render: (it) => {
+      const d = cellDiv('big-path');
+      d.textContent = it.path;
+      d.title = it.path;
+      return d;
+    }
+  },
+  {
+    key: 'date', label: '修改时间', type: 'date', sortable: true,
+    render: (it) => {
+      const d = cellDiv('big-date');
+      d.textContent = it.date || '';
+      return d;
+    }
+  },
+  {
+    key: 'open', label: '', sortable: false,
+    render: (it) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn ghost big-open';
+      b.textContent = '打开位置';
+      b.style.justifySelf = 'start';
+      b.addEventListener('click', (e) => { e.stopPropagation(); window.api.showInFolder(it.path); });
+      return b;
+    }
+  }
+];
+
+function ensureBigTable() {
+  if (tableState.big) return tableState.big;
+  const api = widgetApi();
+  if (!useWidgets() || !api) return null;
+  tableState.big = api.mount($('bigTable'), {
+    columns: BIG_COLUMNS,
+    rows: [],
+    pageSize: 20,
+    bodySelector: '#bigList',
+    rowClass: 'big-row',
+    headClass: 'big-thead',
+    emptyText: '选择条件后点击「开始扫描」',
+    filter: { placeholder: '筛选路径 / 大小 / 时间' },
+    selectable: { keyOf: (it) => it.path },
+    onSelectionChange: (keys) => { bigPicked = new Set(keys); updateBigFooter(); },
+    searchText: (it) => [it.path, fmtSize(it.bytes), it.bytes, it.date].join(' ')
+  });
+  return tableState.big;
+}
+
+/** 大文件列表的空态 / 提示（组件模式下不直接写 innerHTML，避免打断组件状态）。 */
+function bigShowMessage(text) {
+  const ctrl = ensureBigTable();
+  bigItems = [];
+  bigPicked = new Set();
+  if (ctrl) {
+    ctrl.clearSelection();
+    ctrl.setRows([]);
+    ctrl.setEmptyText(text);
+  } else {
+    $('bigList').innerHTML = '<div class="empty-tip">' + text + '</div>';
+  }
+  updateBigFooter();
+}
+
 function renderBigRows(items, aborted, scanned) {
+  bigItems = items || [];
+  bigPicked = new Set();
+
+  if (useWidgets()) {
+    const ctrl = ensureBigTable();
+    if (ctrl) {
+      ctrl.clearSelection();
+      ctrl.setEmptyText(bigItems.length ? '暂无数据' : '没有找到符合条件的文件');
+      ctrl.setRows(bigItems);
+      $('bigHint').textContent = aborted
+        ? `扫描达到时间上限（已扫描 ${scanned} 个文件），结果可能不完整；可缩小范围重试`
+        : BIG_HINT_DEFAULT;
+      updateBigFooter();
+      return;
+    }
+  }
+
+  // —— 旧渲染（?legacy-table=1 回滚用），保持原样 ——
   const box = $('bigList');
   box.innerHTML = '';
-  bigItems = items || [];
-  bigPicked.clear();
   updateBigFooter();
   if (!bigItems.length) {
     box.innerHTML = '<div class="empty-tip">没有找到符合条件的文件</div>';
+    $('bigHint').textContent = aborted
+      ? `扫描达到时间上限（已扫描 ${scanned} 个文件），结果可能不完整；可缩小范围重试`
+      : BIG_HINT_DEFAULT;
     return;
   }
   const frag = document.createDocumentFragment();
@@ -1191,7 +1347,21 @@ function updateBigFooter() {
   const bytes = picked.reduce((s, it) => s + (it.bytes || 0), 0);
   $('bigSelected').textContent = `已选 ${picked.length} 项 · ${fmtSize(bytes)}`;
   $('btnBigClean').disabled = picked.length === 0;
+
+  // 全选三态以“当前筛选结果”为准（组件模式下），否则选中项与界面所见不一致
+  const ctrl = useWidgets() ? tableState.big : null;
   const all = $('bigChkAll');
+  if (ctrl) {
+    const matched = ctrl.getMatchedRows();
+    const matchedPicked = matched.filter(it => bigPicked.has(it.path));
+    all.disabled = matched.length === 0;
+    all.checked = matched.length > 0 && matchedPicked.length === matched.length;
+    all.indeterminate = !all.checked && bigPicked.size > 0;
+    all.title = all.indeterminate && matchedPicked.length === 0
+      ? '筛选结果之外还有已选项；取消勾选会清空全部选择'
+      : '全选 / 取消全选当前筛选结果';
+    return;
+  }
   all.disabled = bigItems.length === 0;
   all.checked = picked.length > 0 && picked.length === bigItems.length;
   all.indeterminate = picked.length > 0 && picked.length < bigItems.length;
@@ -1228,19 +1398,20 @@ async function scanBig() {
   $('bigProgress').hidden = false;
   $('bigProgress').classList.add('indeterminate');
   $('bigText').textContent = '准备中…';
-  $('bigList').innerHTML = '<div class="empty-tip">正在扫描，C 盘约需 20–60 秒…</div>';
-  bigItems = [];
-  bigPicked.clear();
-  updateBigFooter();
+  bigShowMessage('正在扫描，C 盘约需 20–60 秒…');
 
   const minMB = Number($('bigThreshold').value);
   const drive = $('bigDrive').value || 'C:';
 
   try {
     const res = await window.api.bigFiles({ minMB, drive });
+    if (res && res.cancelled) {
+      bigShowMessage('已取消扫描');
+      return;
+    }
     if (!res || res.error) {
       toast('扫描失败：' + ((res && res.detail) || '未知错误'), 'err');
-      $('bigList').innerHTML = '<div class="empty-tip">扫描失败</div>';
+      bigShowMessage('扫描失败');
       return;
     }
     $('bigText').textContent = `已扫描 ${res.scanned} 个文件，命中 ${res.items.length} 个`;
@@ -1731,8 +1902,8 @@ function switchSysTab(tab) {
   if (sysState.tab === tab) return;
   sysState.tab = tab;
   sysState.filter = 'all';
-  sysState.query = '';
-  $('sysSearch').value = '';
+  // 切 Tab 时清空搜索词（页码 / 排序保留在各自组件实例里，见实施清单 A9-03）
+  resetSysSearch();
   const f = $('sysFilter');
   f.innerHTML = tab === 'proc'
     ? '<option value="all">全部</option><option value="user">用户进程</option><option value="system">系统进程</option>'
@@ -1756,7 +1927,7 @@ async function loadSys(force) {
       const r = await window.api.procList();
       if (!r || r.error) {
         toast('读取进程失败：' + ((r && (r.detail || r.error)) || '未知错误'), 'err');
-        if (!sysState.procs.length) $('procRows').innerHTML = '<div class="empty-tip">读取失败，请重试</div>';
+        if (!sysState.procs.length) sysLoadFailed('proc', '读取失败，请重试');
         return;
       }
       sysState.procs = r.items || [];
@@ -1765,7 +1936,7 @@ async function loadSys(force) {
       const r = await window.api.svcList();
       if (!r || r.error) {
         toast('读取服务失败：' + ((r && (r.detail || r.error)) || '未知错误'), 'err');
-        if (!sysState.svcs.length) $('svcRows').innerHTML = '<div class="empty-tip">读取失败，请重试</div>';
+        if (!sysState.svcs.length) sysLoadFailed('svc', '读取失败，请重试');
         return;
       }
       sysState.svcs = r.items || [];
@@ -1804,29 +1975,117 @@ function sortSys(key) {
   renderSys();
 }
 
-function renderProcs() {
-  const q = sysState.query.toLowerCase();
+/* —— 进程 / 服务：表格组件接线（A9-01..A9-07）—— */
+
+/** 进程表列定义；操作列不参与排序（A9-04：按钮始终绑定当前行对象）。 */
+const PROC_COLUMNS = [
+  { key: 'name', label: '名称', type: 'string', sortable: true, render: procNameCell },
+  { key: 'pid', label: 'PID', type: 'number', sortable: true, render: procPidCell },
+  { key: 'user', label: '用户', type: 'string', sortable: true, render: procUserCell },
+  { key: 'memKB', label: '内存', type: 'number', sortable: true, render: procMemCell },
+  { key: 'cpu', label: 'CPU', type: 'number', sortable: true, render: procCpuCell },
+  { key: 'path', label: '路径', type: 'string', sortable: false, render: procPathCell },
+  { key: 'act', label: '操作', sortable: false, align: 'right', render: procActCell }
+];
+
+/** 服务表列定义。 */
+const SVC_COLUMNS = [
+  { key: 'display', label: '显示名', type: 'string', sortable: true, render: svcDisplayCell },
+  { key: 'name', label: '服务名', type: 'string', sortable: true, render: svcNameCell },
+  {
+    key: 'state', label: '状态', type: 'number', sortable: true, render: svcStateCell,
+    sortValue: (s) => (SVC_STATE_RANK[s.state] === undefined ? 9 : SVC_STATE_RANK[s.state])
+  },
+  { key: 'startType', label: '启动类型', type: 'string', sortable: false, render: svcStartCell },
+  { key: 'pid', label: 'PID', type: 'number', sortable: true, render: svcPidCell },
+  { key: 'act', label: '操作', sortable: false, align: 'right', render: svcActCell }
+];
+
+/** 懒挂载进程 / 服务表格；组件缺失或回滚模式下返回 null。 */
+function ensureSysTable(kind) {
+  const cached = tableState[kind];
+  if (cached) return cached;
+  const api = widgetApi();
+  if (!useWidgets() || !api) return null;
+  const isProc = kind === 'proc';
+  const ctrl = api.mount($(isProc ? 'procTable' : 'svcTable'), {
+    columns: isProc ? PROC_COLUMNS : SVC_COLUMNS,
+    rows: [],
+    pageSize: 20,
+    headSelector: '.sys-thead',
+    bodySelector: '.sys-rows',
+    rowClass: isProc ? 'sys-row proc' : 'sys-row svc',
+    emptyText: isProc ? '加载中…' : '切换到「服务」后加载',
+    // 默认排序：进程按内存倒序（沿用旧默认），服务按状态（运行中在前）
+    sortKey: isProc ? 'memKB' : 'state',
+    sortDir: isProc ? 'desc' : 'asc',
+    searchText: isProc
+      ? (p) => [p.name, p.pid, p.path || '', p.user || ''].join(' ')
+      : (s) => [s.display, s.name, s.desc || ''].join(' ')
+  });
+  tableState[kind] = ctrl;
+  ctrl.setQuery(sysState.query);
+  return ctrl;
+}
+
+/** 加载失败：组件模式下只改空态文案，不要直接写 innerHTML（会绕过组件状态） */
+function sysLoadFailed(kind, text) {
+  const ctrl = useWidgets() ? ensureSysTable(kind) : null;
+  if (ctrl) {
+    ctrl.setEmptyText(text);
+    ctrl.setRows([]);
+    return;
+  }
+  const box = kind === 'proc' ? $('procRows') : $('svcRows');
+  if (box) box.innerHTML = '<div class="empty-tip">' + text + '</div>';
+}
+
+/** 清空搜索词（切换 Tab 时调用）：外部输入框与两个组件保持一致。 */
+function resetSysSearch() {
+  sysState.query = '';
+  const box = $('sysSearch');
+  if (box) box.value = '';
+  ['proc', 'svc'].forEach((kind) => {
+    const ctrl = tableState[kind];
+    if (ctrl) ctrl.setQuery('');
+  });
+}
+
+/** 下拉框（用户/系统、运行中/已停止/驱动）分流；文本搜索在组件内做（带 300ms 防抖）。 */
+function procsForDisplay(applyQuery) {
+  const q = applyQuery ? String(sysState.query || '').toLowerCase() : '';
   const f = sysState.filter;
-  let rows = sysState.procs.filter(p => {
+  return sysState.procs.filter((p) => {
     if (f === 'user' && p.session === 0) return false;
     if (f === 'system' && p.session !== 0) return false;
     if (!q) return true;
     const hay = (p.name + ' ' + p.pid + ' ' + (p.path || '') + ' ' + (p.user || '')).toLowerCase();
     return hay.indexOf(q) >= 0;
   });
+}
 
+function renderProcs() {
+  $('procCount').textContent = sysState.procs.length;
+  const hint = $('sysHint');
+  if (hint.lastChild && hint.lastChild.nodeType === 3) {
+    hint.lastChild.textContent = ` 共 ${sysState.procs.length} 个进程；结束进程属于高危操作，请先确认没有未保存的数据`;
+  }
+
+  const ctrl = useWidgets() ? ensureSysTable('proc') : null;
+  if (ctrl) {
+    ctrl.setEmptyText(sysState.procLoaded ? '暂无数据' : '加载中…');
+    ctrl.setRows(procsForDisplay(false));
+    return;
+  }
+
+  // —— 旧渲染（?legacy-table=1 回滚 / 组件缺失）——
+  const rows = procsForDisplay(true);
   const { key, dir } = sysState.sort;
   rows.sort((a, b) => {
     const va = a[key], vb = b[key];
     if (typeof va === 'number' && typeof vb === 'number') return (va - vb) * dir;
     return String(va || '').localeCompare(String(vb || '')) * dir;
   });
-
-  $('procCount').textContent = sysState.procs.length;
-  const hint = $('sysHint');
-  if (hint.lastChild && hint.lastChild.nodeType === 3) {
-    hint.lastChild.textContent = ` 共 ${sysState.procs.length} 个进程；结束进程属于高危操作，请先确认没有未保存的数据`;
-  }
 
   const box = $('procRows');
   box.innerHTML = '';
@@ -1847,45 +2106,55 @@ function renderProcs() {
   }
 }
 
+/** 旧渲染路径：按列定义拼出一整行（与组件模式共用同一批单元格构造器）。 */
 function procRowEl(p) {
   const row = document.createElement('div');
   row.className = 'sys-row proc';
+  PROC_COLUMNS.forEach((col) => row.appendChild(col.render(p)));
+  return row;
+}
 
-  const name = document.createElement('div');
-  name.className = 'cell name';
+function procNameCell(p) {
+  const name = cellDiv('cell name');
   name.textContent = p.name || ('PID ' + p.pid);
   name.title = (p.path || p.name || '') + (p.start ? '\n启动于 ' + p.start : '');
-  row.appendChild(name);
+  return name;
+}
 
-  const pid = document.createElement('div');
-  pid.className = 'cell muted';
+function procPidCell(p) {
+  const pid = cellDiv('cell muted');
   pid.textContent = p.pid;
-  row.appendChild(pid);
+  return pid;
+}
 
-  const user = document.createElement('div');
-  user.className = 'cell muted';
+function procUserCell(p) {
+  const user = cellDiv('cell muted');
   user.textContent = (p.user || '—').replace(/^[^\\]+\\/, '');
   user.title = p.user || '';
-  row.appendChild(user);
+  return user;
+}
 
-  const mem = document.createElement('div');
-  mem.className = 'cell muted';
+function procMemCell(p) {
+  const mem = cellDiv('cell muted');
   mem.textContent = fmtSize((p.memKB || 0) * 1024);
-  row.appendChild(mem);
+  return mem;
+}
 
-  const cpu = document.createElement('div');
-  cpu.className = 'cell muted';
+function procCpuCell(p) {
+  const cpu = cellDiv('cell muted');
   cpu.textContent = (p.cpu ? p.cpu.toFixed(1) : '0') + '%';
-  row.appendChild(cpu);
+  return cpu;
+}
 
-  const path = document.createElement('div');
-  path.className = 'cell path';
+function procPathCell(p) {
+  const path = cellDiv('cell path');
   path.textContent = p.path || '—';
   path.title = p.path || (p.denied ? '需要管理员权限才能读取路径' : '');
-  row.appendChild(path);
+  return path;
+}
 
-  const act = document.createElement('div');
-  act.className = 'cell act';
+function procActCell(p) {
+  const act = cellDiv('cell act');
   const btn = document.createElement('button');
   btn.className = 'btn ghost tiny danger';
   btn.textContent = '结束';
@@ -1894,9 +2163,7 @@ function procRowEl(p) {
   else if (p.denied) btn.title = '普通权限下读不到该进程的路径，结束时会自动请求管理员权限';
   btn.addEventListener('click', () => killProc(p));
   act.appendChild(btn);
-  row.appendChild(act);
-
-  return row;
+  return act;
 }
 
 async function killProc(p) {
@@ -1913,29 +2180,41 @@ async function killProc(p) {
   loadSys(true);
 }
 
-function renderSvcs() {
-  const q = sysState.query.toLowerCase();
+/** 服务下拉框分流；文本搜索在组件内做（带 300ms 防抖）。 */
+function svcsForDisplay(applyQuery) {
+  const q = applyQuery ? String(sysState.query || '').toLowerCase() : '';
   const f = sysState.filter;
-  let rows = sysState.svcs.filter(s => {
+  return sysState.svcs.filter((s) => {
     if (f === 'running' && s.state !== 'running') return false;
     if (f === 'stopped' && s.state !== 'stopped') return false;
     if (f === 'driver' && s.type !== 'kernel-driver' && s.type !== 'fs-driver') return false;
     if (!q) return true;
     return (s.display + ' ' + s.name + ' ' + (s.desc || '')).toLowerCase().indexOf(q) >= 0;
   });
+}
 
+function renderSvcs() {
+  $('svcCount').textContent = sysState.svcs.length;
+  const hint = $('sysHint');
+  if (hint.lastChild && hint.lastChild.nodeType === 3) {
+    hint.lastChild.textContent = ` 共 ${sysState.svcs.length} 个服务（含驱动）；改动启动类型会影响开机行为`;
+  }
+
+  const ctrl = useWidgets() ? ensureSysTable('svc') : null;
+  if (ctrl) {
+    ctrl.setEmptyText(sysState.svcLoaded ? '暂无数据' : '加载中…');
+    ctrl.setRows(svcsForDisplay(false));
+    return;
+  }
+
+  // —— 旧渲染（?legacy-table=1 回滚 / 组件缺失）——
+  const rows = svcsForDisplay(true);
   const { key, dir } = sysState.svcSort;
   rows.sort((a, b) => {
     if (key === 'state') return ((SVC_STATE_RANK[a.state] || 9) - (SVC_STATE_RANK[b.state] || 9)) * dir;
     if (key === 'pid') return ((a.pid || 0) - (b.pid || 0)) * dir;
     return String(a[key] || '').localeCompare(String(b[key] || '')) * dir;
   });
-
-  $('svcCount').textContent = sysState.svcs.length;
-  const hint = $('sysHint');
-  if (hint.lastChild && hint.lastChild.nodeType === 3) {
-    hint.lastChild.textContent = ` 共 ${sysState.svcs.length} 个服务（含驱动）；改动启动类型会影响开机行为`;
-  }
 
   const box = $('svcRows');
   box.innerHTML = '';
@@ -1956,12 +2235,16 @@ function renderSvcs() {
   }
 }
 
+/** 旧渲染路径：按列定义拼出一整行（与组件模式共用同一批单元格构造器）。 */
 function svcRowEl(s) {
   const row = document.createElement('div');
   row.className = 'sys-row svc';
+  SVC_COLUMNS.forEach((col) => row.appendChild(col.render(s)));
+  return row;
+}
 
-  const disp = document.createElement('div');
-  disp.className = 'cell';
+function svcDisplayCell(s) {
+  const disp = cellDiv('cell');
   const t = document.createElement('div');
   t.className = 'name';
   t.textContent = s.display || s.name;
@@ -1973,26 +2256,29 @@ function svcRowEl(s) {
     d.title = s.desc;
     disp.appendChild(d);
   }
-  row.appendChild(disp);
+  return disp;
+}
 
-  const nm = document.createElement('div');
-  nm.className = 'cell muted';
+function svcNameCell(s) {
+  const nm = cellDiv('cell muted');
   nm.style.fontFamily = 'Consolas, monospace';
   nm.textContent = s.name;
   nm.title = s.name;
-  row.appendChild(nm);
+  return nm;
+}
 
-  const st = document.createElement('div');
-  st.className = 'cell st';
+function svcStateCell(s) {
+  const st = cellDiv('cell st');
   const dot = document.createElement('span');
   dot.className = 'sec-dot ' + (s.state === 'running' ? 'on' : (s.state === 'stopped' ? 'off' : 'warn'));
   const stTxt = document.createElement('span');
   stTxt.textContent = SVC_STATE_TEXT[s.state] || s.state;
   st.append(dot, stTxt);
-  row.appendChild(st);
+  return st;
+}
 
-  const startCell = document.createElement('div');
-  startCell.className = 'cell';
+function svcStartCell(s) {
+  const startCell = cellDiv('cell');
   const sel = document.createElement('select');
   sel.className = 'sel';
   sel.style.cssText = 'font-size:11px;padding:3px 6px;border-radius:7px';
@@ -2013,15 +2299,17 @@ function svcRowEl(s) {
   sel.disabled = !!s.protected;
   sel.addEventListener('change', () => changeSvcStartType(s, sel));
   startCell.appendChild(sel);
-  row.appendChild(startCell);
+  return startCell;
+}
 
-  const pid = document.createElement('div');
-  pid.className = 'cell muted';
+function svcPidCell(s) {
+  const pid = cellDiv('cell muted');
   pid.textContent = s.pid ? s.pid : '—';
-  row.appendChild(pid);
+  return pid;
+}
 
-  const act = document.createElement('div');
-  act.className = 'cell act';
+function svcActCell(s) {
+  const act = cellDiv('cell act');
   const running = s.state === 'running';
   if (running) {
     act.appendChild(svcBtn('重启', s, 'restart', s.protected));
@@ -2029,9 +2317,7 @@ function svcRowEl(s) {
   } else {
     act.appendChild(svcBtn('启动', s, 'start', s.protected));
   }
-  row.appendChild(act);
-
-  return row;
+  return act;
 }
 
 function svcBtn(label, s, action, disabled) {
@@ -4090,35 +4376,170 @@ function applyTheme(dark) {
   document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
 }
 
+/* ---------------- 任务中心面板（A4） ---------------- */
+// 面板打开期间每 1s 轮询 tasksList()；运行中的任务可取消，终态任务可一键清空。
+let taskPanel = null;      // { mask, title, tableBody, empty, poll, scrollWrap }
+let taskPollTimer = null;
+
+function stopTaskPoll() {
+  if (taskPollTimer) { clearInterval(taskPollTimer); taskPollTimer = null; }
+}
+
+function closeTaskPanel() {
+  stopTaskPoll();
+  if (taskPanel && taskPanel.mask && taskPanel.mask.parentNode) taskPanel.mask.remove();
+  taskPanel = null;
+}
+
+function taskCell(text, opts) {
+  const o = opts || {};
+  const td = document.createElement('td');
+  td.textContent = text === null || text === undefined ? '' : String(text);
+  td.style.cssText = 'padding:6px 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'
+    + (o.center ? 'text-align:center;' : '') + (o.muted ? 'color:#7a8699;' : '') + (o.css || '');
+  if (o.title) td.title = String(o.title);
+  return td;
+}
+
+async function refreshTaskPanel() {
+  if (!taskPanel || taskPanel.busy) return;
+  taskPanel.busy = true;
+  let res = null;
+  try { res = await window.api.tasksList(); } catch (e) { res = null; }
+  if (!taskPanel) return;
+  taskPanel.busy = false;
+  if (!res || !res.ok) {
+    taskPanel.title.textContent = '任务中心';
+    taskPanel.body.textContent = '读取任务失败：' + ((res && res.error) || '未知错误');
+    return;
+  }
+  const vm = res.vm || { rows: [], total: 0, running: 0 };
+  taskPanel.title.textContent = res.summary || '任务中心';
+  const scrollTop = taskPanel.body.scrollTop;
+  taskPanel.body.textContent = '';
+
+  if (!vm.total) {
+    const empty = document.createElement('div');
+    empty.style.cssText = 'padding:18px 2px;color:#7a8699';
+    empty.textContent = '暂无任务（长任务执行时会出现在这里）';
+    taskPanel.body.append(empty);
+    return;
+  }
+
+  const table = document.createElement('table');
+  table.style.cssText = 'width:100%;table-layout:fixed;border-collapse:collapse;font-size:12px';
+  const thead = document.createElement('thead');
+  const hr = document.createElement('tr');
+  hr.style.cssText = 'color:#7a8699;font-size:11px';
+  [['任务', 'left', '26%'], ['状态', 'center', '12%'], ['进度', 'center', '8%'], ['耗时', 'center', '8%'], ['说明', 'left', '34%'], ['', 'center', '12%']].forEach(([label, align, width]) => {
+    const th = document.createElement('th');
+    th.textContent = label;
+    th.style.cssText = 'font-weight:500;padding:4px 6px;text-align:' + align + ';width:' + width;
+    hr.appendChild(th);
+  });
+  thead.appendChild(hr);
+  const tbody = document.createElement('tbody');
+  const pending = taskPanel.pending || (taskPanel.pending = new Set());
+  // 记住焦点位置：每秒整表重建时不把键盘焦点弄丢
+  const active = document.activeElement;
+  const focusedId = active && active.closest && active.closest('tr[data-id]') && active.closest('tr[data-id]').dataset.id;
+  const focusedIsCancel = !!(focusedId && active.classList && active.classList.contains('btn'));
+
+  vm.rows.forEach((row) => {
+    const tr = document.createElement('tr');
+    tr.dataset.id = row.id;
+    tr.style.cssText = 'border-top:1px solid #eef2f7';
+    tr.appendChild(taskCell(row.label, { title: row.type }));
+    const st = document.createElement('td');
+    st.style.cssText = 'text-align:center;padding:6px 4px';
+    const pill = document.createElement('span');
+    pill.className = 'pill' + (row.state === 'running' ? '' : (row.state === 'failed' ? ' locked' : (row.state === 'done' ? ' on' : '')));
+    pill.textContent = row.stateText;
+    st.appendChild(pill);
+    tr.appendChild(st);
+    tr.appendChild(taskCell(row.progress + '%', { center: true }));
+    tr.appendChild(taskCell(row.elapsedText, { center: true }));
+    const reason = row.message || row.error || '';
+    tr.appendChild(taskCell(reason, { muted: true, title: reason }));
+    const op = document.createElement('td');
+    op.style.cssText = 'text-align:center;padding:6px 4px';
+    // 只有真的拿到子进程句柄的任务才显示“取消”（提权阶段取消不了，就不显示）
+    if (row.state === 'running' && row.cancellable) {
+      const btn = document.createElement('button');
+      btn.className = 'btn ghost tiny danger';
+      btn.dataset.action = 'cancel';
+      btn.textContent = pending.has(row.id) ? '取消中…' : '取消';
+      btn.disabled = pending.has(row.id);
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        btn.textContent = '取消中…';
+        pending.add(row.id);
+        const r = await window.api.taskCancel(row.id);
+        if (r && r.ok) toast('已取消：' + row.label, 'ok');
+        else { pending.delete(row.id); toast('取消失败：' + ((r && r.error) || '任务可能已结束'), 'err'); }
+        refreshTaskPanel();
+      });
+      op.appendChild(btn);
+    }
+    tr.appendChild(op);
+    tbody.appendChild(tr);
+  });
+
+  table.append(thead, tbody);
+  taskPanel.body.appendChild(table);
+  taskPanel.body.scrollTop = scrollTop;
+  // 运行中的任务不再出现在列表里时，清掉“取消中”标记
+  vm.rows.forEach((row) => { if (row.state !== 'running') pending.delete(row.id); });
+  if (focusedId) {
+    const tr = tbody.querySelector('tr[data-id="' + focusedId + '"]');
+    const again = tr && (focusedIsCancel ? tr.querySelector('button[data-action="cancel"]') : null);
+    if (again && !again.disabled) { try { again.focus(); } catch (e) {} }
+  }
+}
+
 async function openTaskPanel() {
-  const res = await window.api.tasksList();
+  if (taskPanel) { await refreshTaskPanel(); return; }
+
   const mask = document.createElement('div');
   mask.style.cssText = 'position:fixed;inset:0;z-index:9998;background:rgba(15,23,42,.38);display:flex;align-items:center;justify-content:center';
   const box = document.createElement('div');
-  box.style.cssText = 'width:680px;max-height:70vh;overflow:auto;background:var(--panel,#fff);border-radius:14px;padding:16px 18px;box-shadow:0 18px 60px rgba(0,0,0,.25)';
+  box.style.cssText = 'width:720px;max-height:70vh;display:flex;flex-direction:column;background:var(--panel,#fff);border-radius:14px;padding:16px 18px;box-shadow:0 18px 60px rgba(0,0,0,.25)';
   const head = document.createElement('div');
-  head.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:10px';
+  head.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px';
   const title = document.createElement('b');
-  title.textContent = (res && res.summary) || '任务中心';
+  title.textContent = '任务中心';
+  const ops = document.createElement('div');
+  ops.style.cssText = 'display:flex;gap:8px';
+  const clear = document.createElement('button');
+  clear.className = 'btn ghost small';
+  clear.textContent = '清空已完成';
+  clear.title = '清除已完成 / 失败 / 已取消的任务记录（运行中的任务不受影响）';
+  clear.addEventListener('click', async () => {
+    const r = await window.api.tasksClear();
+    if (r && r.ok) toast(r.removed ? ('已清空 ' + r.removed + ' 条已结束任务') : '没有可清空的已结束任务', 'ok');
+    else toast('清空失败：' + ((r && r.error) || ''), 'err');
+    refreshTaskPanel();
+  });
   const close = document.createElement('button');
   close.className = 'btn ghost small';
   close.textContent = '关闭';
-  close.addEventListener('click', () => mask.remove());
-  head.append(title, close);
+  close.addEventListener('click', closeTaskPanel);
+  ops.append(clear, close);
+  head.append(title, ops);
+
   const body = document.createElement('div');
-  body.style.cssText = 'font-size:12px;color:#7a8699';
-  body.textContent = res && res.vm && res.vm.total ? '' : '暂无任务（长任务执行时会出现在这里）';
-  if (res && res.vm && res.vm.rows) {
-    const table = document.createElement('table');
-    table.style.cssText = 'width:100%;border-collapse:collapse;font-size:12px';
-    table.innerHTML = '<thead><tr><th align="left">任务</th><th>状态</th><th>进度</th><th>耗时</th></tr></thead>';
-    const tb = document.createElement('tbody');
-    tb.innerHTML = res.vm.rows.map(x => '<tr><td style="padding:6px 4px">' + String(x.label).replace(/[<>&"]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c])) + '</td><td align="center">' + x.stateText + '</td><td align="center">' + x.progress + '%</td><td align="center">' + x.elapsedText + '</td></tr>').join('');
-    table.append(tb);
-    body.append(table);
-  }
+  body.style.cssText = 'font-size:12px;color:#7a8699;overflow:auto;min-height:40px';
+
   box.append(head, body);
   mask.append(box);
   document.body.append(mask);
-  mask.addEventListener('click', (e) => { if (e.target === mask) mask.remove(); });
+  mask.addEventListener('click', (e) => { if (e.target === mask) closeTaskPanel(); });
+
+  const panel = { mask, title, body, pending: new Set(), busy: false };
+  taskPanel = panel;
+  await refreshTaskPanel();
+  // 首次刷新期间用户可能已经关掉面板：确认还是同一个面板再开始轮询
+  if (taskPanel !== panel) return;
+  stopTaskPoll();
+  taskPollTimer = setInterval(refreshTaskPanel, 1000);
 }

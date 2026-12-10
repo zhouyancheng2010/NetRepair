@@ -183,11 +183,13 @@ function readJsonFile(p) {
 }
 
 // 非阻塞执行：等子进程结束再返回（替代 spawnSync，避免冻结主进程）
-function runCapture(cmd, args, timeoutMs) {
+// taskId（可选）：登记到任务中心后，可被“取消”杀掉这个子进程
+function runCapture(cmd, args, timeoutMs, taskId) {
   return new Promise((resolve) => {
     let child;
     try { child = spawn(cmd, args, { windowsHide: true }); }
     catch (e) { return resolve({ status: -1, stdout: '', stderr: e.message, timedOut: false }); }
+    if (taskId) taskAttach(taskId, () => { try { child.kill(); } catch (e) {} });
     let out = '', err = '', timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
@@ -201,9 +203,9 @@ function runCapture(cmd, args, timeoutMs) {
 }
 
 // 直接调用（当前进程已有管理员权限时）
-async function callDirect(args) {
+async function callDirect(args, taskId) {
   const out = path.join(os.tmpdir(), `netrepair-direct-${Date.now()}.json`);
-  const r = await runCapture(EXE, [...args, '--out', out], 180000);
+  const r = await runCapture(EXE, [...args, '--out', out], 180000, taskId);
   const j = readJsonFile(out);
   try { fs.unlinkSync(out); } catch (e) {}
   if (j) return j;
@@ -214,16 +216,82 @@ async function callDirect(args) {
   };
 }
 
+/**
+ * 直连式长任务（网络检测 / 修复）：登记任务中心，需要时自动提权。
+ * 提权阶段无法再取消（UAC 拉起的子进程不在本进程树里），会把任务标记为不可取消。
+ */
+async function directWithTask(args, meta) {
+  const m = meta && typeof meta === 'object' ? meta : {};
+  const taskId = taskStart(m);
+  let res;
+  try {
+    res = await callDirect(args, taskId);
+    if (m.allowElevated && res && (res.elevated === false || res.error === 'NEED_ADMIN')) {
+      taskAttach(taskId, null);
+      taskUpdate(taskId, { message: '需要管理员权限，等待 UAC 授权…' });
+      res = await callElevated(args);
+    }
+  } catch (e) {
+    if (taskId) taskSettle(taskId, { ok: false, error: e.message });
+    throw e;
+  }
+  const aborted = taskAborted(taskId);
+  if (taskId) {
+    if (aborted) taskSettle(taskId, { ok: false });
+    else if (res && res.error) taskSettle(taskId, { ok: false, error: res.detail || res.error });
+    else taskSettle(taskId, { ok: true, result: taskSummaryOf(res) });
+  }
+  if (aborted) {
+    return { error: 'TASK_CANCELLED', detail: '任务已取消', cancelled: true, userMessage: '任务已取消' };
+  }
+  return res;
+}
+
 // 流式调用：边扫描边回报进度（仅用于不需要提权的扫描）
-function callStreaming(args, onProgress) {
+// meta（可选）= { type, label, timeoutMs }：提供时同步登记到任务中心，并支持取消
+//              meta.id 复用已建任务（调用方自己结算）；meta.settle === false 表示不由本函数结算
+function callStreaming(args, onProgress, meta) {
+  const reuseId = meta && typeof meta.id === 'string' && meta.id ? meta.id : null;
+  const taskId = reuseId || (meta ? taskStart(meta) : null);
+  const ownsTask = !!taskId && !reuseId && !(meta && meta.settle === false);
+  const timeoutMs = meta && Number.isFinite(Number(meta.timeoutMs)) ? Number(meta.timeoutMs) : 180000;
   return new Promise((resolve) => {
     const out = path.join(os.tmpdir(), `netrepair-stream-${Date.now()}.json`);
     let child;
+    let settled = false;
+    let timer = null;
+
+    const finish = (res) => {
+      if (settled) return;
+      settled = true;
+      if (timer) { clearTimeout(timer); timer = null; }
+      const aborted = taskAborted(taskId);
+      if (taskId && ownsTask) {
+        if (aborted) taskSettle(taskId, { ok: false });
+        else if (res && res.error) taskSettle(taskId, { ok: false, error: res.detail || res.error });
+        else taskSettle(taskId, { ok: true, result: taskSummaryOf(res) });
+      }
+      if (aborted) {
+        resolve({ error: 'TASK_CANCELLED', detail: '任务已取消', cancelled: true, userMessage: '任务已取消' });
+      } else {
+        resolve(res);
+      }
+    };
+
     try {
       child = spawn(EXE, [...args, '--progress', '--out', out], { windowsHide: true });
     } catch (e) {
-      return resolve({ error: 'BACKEND_FAILED', detail: e.message });
+      return finish({ error: 'BACKEND_FAILED', detail: e.message });
     }
+    if (taskId) taskAttach(taskId, () => { try { child.kill(); } catch (e) {} });
+    // 与 callDirect 一致：流式调用也必须有超时，避免后端卡住时任务无限“进行中”
+    if (timeoutMs > 0) {
+      timer = setTimeout(() => {
+        try { child.kill(); } catch (e) {}
+        finish({ error: 'BACKEND_TIMEOUT', detail: '后端执行超时' });
+      }, timeoutMs);
+    }
+
     let buf = '';
     child.stdout.on('data', (d) => {
       buf += d.toString('utf8');
@@ -231,16 +299,17 @@ function callStreaming(args, onProgress) {
       buf = lines.pop() || '';
       for (const line of lines) {
         const m = /^PROGRESS\|(\d+)\|(\d+)\|(.*)$/.exec(line.trim());
-        if (m && onProgress) {
-          onProgress({ done: Number(m[1]), total: Number(m[2]), label: m[3] });
-        }
+        if (!m) continue;
+        const p = { done: Number(m[1]), total: Number(m[2]), label: m[3] };
+        taskProgress(taskId, p);
+        if (onProgress) onProgress(p);
       }
     });
-    child.on('error', (e) => resolve({ error: 'BACKEND_FAILED', detail: e.message }));
+    child.on('error', (e) => finish({ error: 'BACKEND_FAILED', detail: e.message }));
     child.on('close', () => {
       const j = readJsonFile(out);
       try { fs.unlinkSync(out); } catch (e) {}
-      resolve(j || { error: 'SCAN_FAILED' });
+      finish(j || { error: 'SCAN_FAILED' });
     });
   });
 }
@@ -273,7 +342,8 @@ async function callElevated(args) {
 }
 
 ipcMain.handle('scan', async () => {
-  return callDirect(['--scan']);
+  // 网络检测走 C++ 子进程，登记任务后可以被真正取消
+  return directWithTask(['--scan'], { type: 'net-scan', label: '网络检测' });
 });
 
 /* ---------------- 经典右键菜单 ---------------- */
@@ -319,7 +389,7 @@ ipcMain.handle('portScan', async (event, opts) => {
   const full = !!(opts && opts.full);
   return callStreaming(['--portscan', target, full ? 'full' : 'common'], (p) => {
     try { event.sender.send('scan-progress', p); } catch (e) {}
-  });
+  }, { type: 'portscan', label: '端口扫描 ' + target });
 });
 ipcMain.handle('conns', async () => callDirect(['--conns']));
 
@@ -693,7 +763,7 @@ ipcMain.handle('bigFiles', async (event, opts) => {
   const drive = String((opts && opts.drive) || 'C:');
   return callStreaming(['--bigfiles', minMB, drive, '150'], (p) => {
     try { event.sender.send('big-progress', p); } catch (e) {}
-  });
+  }, { type: 'bigfiles', label: '大文件扫描（' + drive + '，>' + minMB + 'MB）' });
 });
 
 ipcMain.handle('listDrives', async () => {
@@ -753,7 +823,8 @@ function tmpName(ext) { return path.join(os.tmpdir(), `nr-${Date.now()}-${Math.r
 function psQuote(s) { return "'" + String(s).replace(/'/g, "''") + "'"; }
 
 // 运行脚本，把 -Out 写到 outFile；返回退出码
-function runPS(name, args, elevated, outFile) {
+// taskId（可选）：登记到任务中心后，可被“取消”杀掉这个 powershell 子进程
+function runPS(name, args, elevated, outFile, taskId) {
   return new Promise((resolve) => {
     let script;
     try { script = fs.readFileSync(psScript(name), 'utf8').replace(/^\uFEFF/, ''); }
@@ -777,17 +848,49 @@ function runPS(name, args, elevated, outFile) {
     }
     child.on('error', () => done(-1));
     child.on('close', (code) => done(code));
+    if (taskId) {
+      // 提权分支杀掉的只是外层 launcher，Start-Process 拉起的进程还在跑 → 标记不可取消
+      if (elevated) taskAttach(taskId, null);
+      else taskAttach(taskId, () => { try { child.kill(); } catch (e) {} });
+    }
   });
 }
 
-async function runPSJson(name, args, elevated) {
+async function runPSJson(name, args, elevated, meta) {
   const out = tmpName('json');
-  const code = await runPS(name, args, elevated, out);
+  const taskId = meta ? taskStart(meta) : null;
+  if (taskId) taskUpdate(taskId, { message: '正在执行 ' + name });
+  const code = await runPS(name, args, elevated, out, taskId);
   let data = null;
   try { data = JSON.parse(fs.readFileSync(out, 'utf8').replace(/^\uFEFF/, '')); } catch (e) {}
   try { fs.unlinkSync(out); } catch (e) {}
-  if (code === 1223) return { error: 'UAC_CANCELLED' };
-  return data || { error: 'PS_NO_RESULT', code };
+  if (code === 1223) {
+    if (taskId) taskSettle(taskId, { ok: false, error: 'UAC_CANCELLED（用户取消授权）' });
+    return { error: 'UAC_CANCELLED' };
+  }
+  const result = data || { error: 'PS_NO_RESULT', code };
+  if (taskId) {
+    if (data && data.ok !== false) taskSettle(taskId, { ok: true, result: taskSummaryOf(data) });
+    else taskSettle(taskId, { ok: false, error: result.error ? String(result.error) + '（退出码 ' + code + '）' : '退出码 ' + code });
+  }
+  return result;
+}
+
+/** 直接 runPS 的写法（导出类）也要进任务中心：包一层。 */
+async function runPSWithTask(name, args, elevated, outFile, meta) {
+  const taskId = taskStart(meta);
+  try {
+    const code = await runPS(name, args, elevated, outFile, taskId);
+    if (taskId) {
+      if (code === 0) taskSettle(taskId, { ok: true });
+      else if (code === 1223) taskSettle(taskId, { ok: false, error: 'UAC_CANCELLED（用户取消授权）' });
+      else taskSettle(taskId, { ok: false, error: '退出码 ' + code });
+    }
+    return code;
+  } catch (e) {
+    if (taskId) taskSettle(taskId, { ok: false, error: e.message });
+    throw e;
+  }
 }
 
 function writeReq(obj) {
@@ -1554,6 +1657,95 @@ const cleaner = require('./cleaner');
 const taskCenter = require('./task-center');
 const taskStore = require('./tasks');
 
+/* ---------------- 任务中心打点（A4） ---------------- */
+// 长任务统一在此登记：进入前 create、进度 update、结束 finish/fail、取消 cancel + 杀子进程。
+// 说明：
+//   - 运行时句柄（child.kill）存放在 taskRuntime，任务结束后立即释放；
+//   - 同一个任务重复结束不会改写状态（tasks.js 内部保证）；
+//   - 终态任务只保留最近 FINISHED_TASK_LIMIT 条，避免任务面板无限增长。
+const FINISHED_TASK_LIMIT = 20;
+const taskRuntime = new Map();
+
+/** 新建任务并返回 id；失败（脏参数）时返回 null，调用方按“无任务”继续。 */
+function taskStart(meta) {
+  const m = meta && typeof meta === 'object' ? meta : {};
+  const type = typeof m.type === 'string' && m.type.trim() ? m.type.trim() : 'task';
+  const label = typeof m.label === 'string' && m.label.trim() ? m.label.trim() : type;
+  let snap;
+  try { snap = taskStore.create(type, label); } catch (e) { return null; }
+  taskRuntime.set(snap.id, { kill: null, cancelled: false });
+  return snap.id;
+}
+
+/**
+ * 绑定取消动作（杀子进程）；kill 传 null 表示“此阶段不可取消”。
+ * 只有真正拿到子进程句柄的任务才会在界面上显示“取消”按钮。
+ */
+function taskAttach(id, kill) {
+  if (!id) return;
+  const entry = taskRuntime.get(id);
+  if (!entry) return;
+  entry.kill = typeof kill === 'function' ? kill : null;
+  try { taskStore.setCancellable(id, !!entry.kill); } catch (e) {}
+}
+
+function taskUpdate(id, patch) {
+  if (!id) return;
+  try { taskStore.update(id, patch); } catch (e) {}
+}
+
+/**
+ * 结束任务：ok 为真走 finish，否则 fail；已取消的任务只做清理。
+ * 结算时清掉“正在执行/等待授权”这类过程文案，避免失败原因或完成态被旧文案遮住。
+ */
+function taskSettle(id, options) {
+  if (!id) return;
+  const entry = taskRuntime.get(id);
+  const cancelled = !!(entry && entry.cancelled) || taskStore.isCancelled(id);
+  const opts = options && typeof options === 'object' ? options : {};
+  try {
+    if (!cancelled) {
+      taskStore.update(id, { message: opts.message || '' });
+      if (opts.ok) taskStore.finish(id, { ok: true, result: opts.result === undefined ? null : opts.result });
+      else taskStore.fail(id, opts.error || '任务执行失败');
+    }
+  } catch (e) {}
+  taskRuntime.delete(id);
+  try { taskStore.prune(FINISHED_TASK_LIMIT); } catch (e) {}
+}
+
+/** 是否已被用户取消（同时反映到 callStreaming 的返回值上）。 */
+function taskAborted(id) {
+  if (!id) return false;
+  const entry = taskRuntime.get(id);
+  return !!(entry && entry.cancelled) || taskStore.isCancelled(id);
+}
+
+/** 把后端的 PROGRESS 行换成任务进度：total 已知才算百分比，否则只更新文字。 */
+function taskProgress(id, p) {
+  if (!id || !p) return;
+  const done = Number(p.done);
+  const total = Number(p.total);
+  const patch = {};
+  if (Number.isFinite(total) && total > 0 && Number.isFinite(done)) {
+    patch.progress = Math.max(0, Math.min(100, (done / total) * 100));
+  }
+  if (p.label) patch.message = String(p.label).slice(0, 160);
+  if (Object.keys(patch).length) taskUpdate(id, patch);
+}
+
+/** 任务结果只留摘要，避免把整份扫描结果塞进内存态任务表。 */
+function taskSummaryOf(res) {
+  if (!res || typeof res !== 'object') return null;
+  const out = {};
+  if (Array.isArray(res.items)) out.items = res.items.length;
+  if (typeof res.scanned === 'number') out.scanned = res.scanned;
+  if (typeof res.freedBytes === 'number') out.freedBytes = res.freedBytes;
+  if (typeof res.aborted === 'boolean') out.aborted = res.aborted;
+  if (typeof res.count === 'number') out.count = res.count;
+  return Object.keys(out).length ? out : null;
+}
+
 // 通用审计：对关键操作统一落盘（不侵入各 handler）
 const AUDITED_CHANNELS = new Set(['clean', 'fix', 'fixAll', 'usersAction', 'credAction', 'smbAction', 'startupAction', 'powerKill', 'qaRestore', 'qaImportRestore', 'cryptRun']);
 const __origIpcHandle = ipcMain.handle.bind(ipcMain);
@@ -1697,12 +1889,41 @@ ipcMain.handle('dockerReclaim', async (event, opts) => {
   const args = [];
   if (opts && opts.apply) args.push('-Apply');
   if (opts && opts.pruneAll) args.push('-PruneAll');
-  return runPSJson('docker-reclaim.ps1', args, true);
+  return runPSJson('docker-reclaim.ps1', args, true, { type: 'docker', label: opts && opts.apply ? 'Docker 磁盘回收（执行）' : 'Docker 磁盘回收（预演）' });
 });
 
 ipcMain.handle('tasksList', async () => {
-  try { return { ok: true, vm: taskCenter.buildViewModel(taskStore.list()), summary: taskCenter.summarize(taskStore.list()) }; }
-  catch (e) { return { ok: false, error: e.message }; }
+  try {
+    const tasks = taskStore.list();
+    return { ok: true, vm: taskCenter.buildViewModel(tasks), summary: taskCenter.summarize(tasks) };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+
+// 取消运行中的任务：先确认“真的有子进程可杀”，再标记取消并杀进程。
+// 提权阶段（UAC 拉起的进程不在本进程树里）与直连式短任务没有句柄，直接拒绝，
+// 避免界面显示“已取消”而后台还在改系统。
+ipcMain.handle('taskCancel', async (event, id) => {
+  const key = String(id || '');
+  if (!key) return { ok: false, error: '缺少任务 ID' };
+  const running = taskStore.list().some((t) => t.id === key && t.state === 'running');
+  if (!running) return { ok: false, error: '任务不在运行中' };
+  const entry = taskRuntime.get(key);
+  if (!entry || typeof entry.kill !== 'function') {
+    return { ok: false, error: '该任务当前阶段不支持取消（提权执行中或不可中断）' };
+  }
+  entry.cancelled = true;
+  const ok = taskStore.cancel(key);
+  try { entry.kill(); } catch (e) { logLine('WARN', 'taskCancel kill: ' + e.message); }
+  logLine('INFO', 'taskCancel ' + key + ' -> ' + ok);
+  return { ok, error: ok ? '' : '任务不在运行中' };
+});
+
+// 清空终态任务（已完成 / 失败 / 已取消）
+ipcMain.handle('tasksClear', async () => {
+  try {
+    const removed = taskStore.clearFinished();
+    return { ok: true, removed };
+  } catch (e) { return { ok: false, error: e.message }; }
 });
 
 ipcMain.handle('deepCleanScan', async () => {
@@ -1863,7 +2084,7 @@ ipcMain.handle('powerStatus', async () => {
   return Object.assign({}, powerCache.data, { refreshing: powerCache.refreshing });
 });
 
-ipcMain.handle('qaBackup', async () => runPSJson('quickaccess.ps1', ['-Mode', 'backup'], false));
+ipcMain.handle('qaBackup', async () => runPSJson('quickaccess.ps1', ['-Mode', 'backup'], false, { type: 'qa-backup', label: '快速访问备份' }));
 ipcMain.handle('qaImportRestore', async () => {
   const r = await dialog.showOpenDialog(win, {
     title: '选择快速访问备份文件',
@@ -1875,7 +2096,7 @@ ipcMain.handle('qaImportRestore', async () => {
   });
   if (r.canceled || !r.filePaths.length) return { ok: false, cancelled: true };
   const file = r.filePaths[0];
-  const res = await runPSJson('quickaccess.ps1', ['-Mode', 'restorefile', '-File', file], false);
+  const res = await runPSJson('quickaccess.ps1', ['-Mode', 'restorefile', '-File', file], false, { type: 'qa-restore', label: '快速访问还原' });
   return Object.assign({ file }, res || {});
 });
 
@@ -2016,7 +2237,7 @@ ipcMain.handle('snapshotExport', async (event, opts) => {
     filters: [{ name: 'JSON', extensions: ['json'] }]
   });
   if (r.canceled || !r.filePath) return { ok: false, cancelled: true };
-  const code = await runPS('snapshot.ps1', ['-Mode', 'export', '-Sections', secs], false, r.filePath);
+  const code = await runPSWithTask('snapshot.ps1', ['-Mode', 'export', '-Sections', secs], false, r.filePath, { type: 'snapshot-export', label: '导出整机配置快照' });
   if (code !== 0) return { ok: false, msg: '导出失败（退出码 ' + code + '）' };
   let counts = {};
   try {
@@ -2042,7 +2263,7 @@ ipcMain.handle('snapshotImport', async (event, opts) => {
   const file = r.filePaths[0];
   const args = ['-Mode', 'import', '-In', file, '-Sections', secs];
   if (o.dryRun) args.push('-DryRun');
-  const res = await runPSJson('snapshot.ps1', args, !o.dryRun);
+  const res = await runPSJson('snapshot.ps1', args, !o.dryRun, { type: 'snapshot-import', label: o.dryRun ? '整机快照预演导入' : '导入整机配置快照' });
   auditSys('snapshot-import', path.basename(file), { ok: !!(res && res.ok), name: o.dryRun ? 'dry-run' : secs });
   return Object.assign({ file, sections: secs }, res || {});
 });
@@ -2063,7 +2284,7 @@ ipcMain.handle('smbExport', async (event, opts) => {
   });
   if (r.canceled || !r.filePath) return { ok: false, cancelled: true };
   const args = o.ntfs ? ['-Ntfs', '-Depth', String(Number.isInteger(o.depth) ? o.depth : 3)] : [];
-  const code = await runPS('smb-export.ps1', args, false, r.filePath);
+  const code = await runPSWithTask('smb-export.ps1', args, false, r.filePath, { type: 'smb-export', label: '导出共享与权限' });
   if (code !== 0) return { ok: false, msg: '导出失败（退出码 ' + code + '）' };
   let summary = {};
   try {
@@ -2087,7 +2308,7 @@ ipcMain.handle('smbImport', async (event, opts) => {
   }
   const args = ['-InFile', file, '-Mode', o.mode === 'replace' ? 'replace' : 'merge'];
   if (o.dryRun) args.push('-DryRun');
-  const res = await runPSJson('smb-import.ps1', args, !o.dryRun);
+  const res = await runPSJson('smb-import.ps1', args, !o.dryRun, { type: 'smb-import', label: o.dryRun ? '共享权限预演导入' : '导入共享权限' });
   auditSys('smb-import', path.basename(file), { ok: !!(res && res.ok), name: o.dryRun ? 'dry-run' : 'apply' });
   return res;
 });
@@ -2110,7 +2331,7 @@ ipcMain.handle('usersExport', async () => {
     filters: [{ name: 'JSON', extensions: ['json'] }]
   });
   if (r.canceled || !r.filePath) return { ok: false, cancelled: true };
-  const code = await runPS('users.ps1', ['-Mode', 'export'], false, r.filePath);
+  const code = await runPSWithTask('users.ps1', ['-Mode', 'export'], false, r.filePath, { type: 'users-export', label: '导出用户与组' });
   if (code !== 0) return { ok: false, msg: '导出失败（退出码 ' + code + '）' };
   let summary = {};
   try {
@@ -2139,7 +2360,7 @@ ipcMain.handle('usersImportCsv', async (event, opts) => {
     bypassPolicy: !!o.bypassPolicy,
     pwdNeverExpire: o.pwdNeverExpire !== false
   });
-  const res = await runPSJson('users.ps1', ['-Mode', 'import-csv', '-In', file, '-Json', rf], !o.dryRun);
+  const res = await runPSJson('users.ps1', ['-Mode', 'import-csv', '-In', file, '-Json', rf], !o.dryRun, { type: 'users-import', label: o.dryRun ? '用户表 CSV 预演导入' : '导入用户表 CSV' });
   try { fs.unlinkSync(rf); } catch (e) {}
   auditSys('user-csv', path.basename(file), { ok: !!(res && res.ok), name: o.dryRun ? 'dry-run' : 'apply' });
   return Object.assign({ file }, res || {});
@@ -2154,7 +2375,7 @@ ipcMain.handle('usersImport', async (event, opts) => {
   });
   if (r.canceled || !r.filePaths.length) return { ok: false, cancelled: true };
   const rf = writeReq({ password: String(o.password || '') });
-  const res = await runPSJson('users.ps1', ['-Mode', 'import', '-In', r.filePaths[0], '-Json', rf], true);
+  const res = await runPSJson('users.ps1', ['-Mode', 'import', '-In', r.filePaths[0], '-Json', rf], true, { type: 'users-import', label: '导入用户与组' });
   try { fs.unlinkSync(rf); } catch (e) {}
   auditSys('user-import', path.basename(r.filePaths[0]), { ok: !!(res && res.ok), error: (res && res.error) || '' });
   return res;
@@ -2181,7 +2402,7 @@ ipcMain.handle('credExport', async (event, opts) => {
   if (r.canceled || !r.filePath) return { ok: false, cancelled: true };
   const args = ['-Mode', 'export'];
   if (o.passphrase) args.push('-Passphrase', String(o.passphrase));
-  const code = await runPS('cred.ps1', args, false, r.filePath);
+  const code = await runPSWithTask('cred.ps1', args, false, r.filePath, { type: 'cred-export', label: '导出凭据' });
   if (code !== 0) return { ok: false, msg: '导出失败（退出码 ' + code + '）' };
   let count = 0;
   try {
@@ -2201,7 +2422,7 @@ ipcMain.handle('credImport', async (event, opts) => {
   if (r.canceled || !r.filePaths.length) return { ok: false, cancelled: true };
   const args = ['-Mode', 'import', '-In', r.filePaths[0]];
   if (o.passphrase) args.push('-Passphrase', String(o.passphrase));
-  const res = await runPSJson('cred.ps1', args, true);
+  const res = await runPSJson('cred.ps1', args, true, { type: 'cred-import', label: '导入凭据' });
   auditSys('cred-import', path.basename(r.filePaths[0]), { ok: !!(res && res.ok), error: (res && res.error) || '' });
   return res;
 });
@@ -2213,15 +2434,28 @@ ipcMain.handle('secScan', async () => {
 ipcMain.handle('cleanScan', async (event) => {
   return callStreaming(['--clean-scan'], (p) => {
     try { event.sender.send('clean-progress', p); } catch (e) {}
-  });
+  }, { type: 'clean-scan', label: '垃圾扫描' });
 });
 
 ipcMain.handle('clean', async (event, ids) => {
   const list = Array.isArray(ids) ? ids.join(',') : String(ids || '');
   if (!list) return { error: 'EMPTY_SELECTION' };
-  let res = await callDirect(['--clean', list]);
+  const onProgress = (p) => {
+    try { event.sender.send('clean-progress', p); } catch (e) {}
+  };
+  // 手动建任务：需要先判断“未提权 → NEED_ADMIN → 提权重跑”，不能在中途就把任务判失败
+  const taskId = taskStart({ type: 'clean', label: '垃圾清理' });
+  let res = await callStreaming(['--clean', list], onProgress, taskId ? { id: taskId } : null);
+  if (res && res.cancelled) { taskSettle(taskId, { ok: false }); return res; }
   if (res && (res.elevated === false || res.error === 'NEED_ADMIN')) {
+    // 提权阶段：UAC 拉起的进程不在本进程树里，杀不掉，明确标记为不可取消
+    taskAttach(taskId, null);
+    taskUpdate(taskId, { message: '需要管理员权限，等待 UAC 授权…' });
     res = await callElevated(['--clean', list]);
+  }
+  if (taskId) {
+    if (res && res.error) taskSettle(taskId, { ok: false, error: (res.detail || res.error) });
+    else taskSettle(taskId, { ok: true, result: taskSummaryOf(res) });
   }
   auditClean(ids, res);
   logLine('INFO', 'clean -> freed=' + ((res && res.freedBytes) || 0));
@@ -2301,19 +2535,11 @@ ipcMain.handle('coreVersion', async () => {
 });
 
 ipcMain.handle('fix', async (event, id) => {
-  let res = await callDirect(['--fix', id]);
-  if (res && res.elevated === false) {
-    res = await callElevated(['--fix', id]);
-  }
-  return res;
+  return directWithTask(['--fix', id], { type: 'fix', label: '修复：' + String(id || ''), allowElevated: true });
 });
 
 ipcMain.handle('fixAll', async () => {
-  let res = await callDirect(['--fix-all']);
-  if (res && res.elevated === false) {
-    res = await callElevated(['--fix-all']);
-  }
-  return res;
+  return directWithTask(['--fix-all'], { type: 'fix', label: '一键修复', allowElevated: true });
 });
 
 ipcMain.handle('openHosts', async () => {

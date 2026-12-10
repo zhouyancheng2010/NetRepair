@@ -17,6 +17,7 @@ function makeTask(overrides) {
       finishedAt: null,
       progress: 0,
       message: '',
+      error: null,
     },
     overrides,
   );
@@ -56,6 +57,7 @@ test('buildViewModel：混合状态统计与行字段', () => {
       finishedAt: '2024-01-01T00:00:01.000Z',
       progress: 66,
       message: '权限不足',
+      error: '权限不足',
     }),
     makeTask({
       id: 't5',
@@ -91,11 +93,14 @@ test('buildViewModel：混合状态统计与行字段', () => {
     progress: 42.5,
     elapsedText: view.rows[0].elapsedText,
     message: '正在扫描',
+    error: '',
+    cancellable: false,
   });
   assert.equal(view.rows[1].elapsedText, '12s');
   assert.equal(view.rows[2].elapsedText, '3m05s');
   assert.equal(view.rows[3].message, '权限不足');
   assert.equal(view.rows[3].stateText, '失败');
+  assert.equal(view.rows[3].error, '权限不足');
   assert.equal(view.rows[4].stateText, '已取消');
 
   // 不修改入参

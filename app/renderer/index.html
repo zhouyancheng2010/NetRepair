@@ -271,7 +271,7 @@
         <section class="view" id="view-big">
           <div class="big-body">
             <div class="big-toolbar">
-              <div class="big-hint">扫描磁盘上体积最大的文件；勾选后「移到回收站」，可随时还原</div>
+              <div class="big-hint" id="bigHint">扫描磁盘上体积最大的文件；勾选后「移到回收站」，可随时还原</div>
               <div class="big-controls">
                 <select id="bigDrive" class="sel"></select>
                 <select id="bigThreshold" class="sel">
@@ -288,8 +288,10 @@
               <div class="cp-text" id="bigText">准备中…</div>
             </div>
 
-            <div class="big-list" id="bigList">
-              <div class="empty-tip">选择条件后点击「开始扫描」</div>
+            <div class="big-table" id="bigTable">
+              <div class="big-list" id="bigList">
+                <div class="empty-tip">选择条件后点击「开始扫描」</div>
+              </div>
             </div>
           </div>
 
@@ -1017,6 +1019,8 @@
   </div>
 
   <div class="toast" id="toast"></div>
+  <!-- 公共长列表组件：排序 / 筛选 / 分页（必须在 renderer.js 之前） -->
+  <script src="table-widget.js"></script>
   <script src="renderer.js"></script>
 </body>
 </html>

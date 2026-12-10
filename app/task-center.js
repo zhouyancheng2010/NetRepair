@@ -169,6 +169,10 @@ function buildViewModel(tasks) {
       progress: normalizeProgress(task.progress),
       elapsedText: computeElapsedText(task, now),
       message: toText(task.message),
+      // 失败原因单独保留（面板优先显示 message，没有时回落到 error）
+      error: toText(task.error),
+      // 只有拿到子进程句柄的任务才允许取消（提权阶段取消不了就不显示按钮）
+      cancellable: task.cancellable === true,
     };
   });
 
