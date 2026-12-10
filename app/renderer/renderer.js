@@ -17,7 +17,7 @@ const state = {
   clean: null,
   cleanBusy: false,
   cleanRunning: false,
-  settings: { autoScan: true, showAdvanced: true, confirmClean: false, closeToTray: true }
+  settings: { autoScan: true, showAdvanced: true, confirmClean: true, closeToTray: true }
 };
 
 /* ---------------- 通用 ---------------- */
@@ -53,7 +53,7 @@ function switchView(name) {
   state.view = name;
   document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.view === name));
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
-  const titles = { network: '网络修复', nm: '网络管理', clean: '垃圾清理', big: '大文件', bsod: '蓝屏修复', audit: '安全检查', sys: '系统', share: '共享', users: '用户', power: '电源与唤醒', quickaccess: '快速访问', cred: '凭据', settings: '设置' };
+  const titles = { network: '网络修复', nm: '网络管理', clean: '垃圾清理', big: '大文件', bsod: '蓝屏修复', audit: '安全检查', sys: '系统', share: '共享', users: '用户', cred: '凭据', snapshot: '快照', startup: '启动项', power: '电源与唤醒', quickaccess: '快速访问', cap: '抓包', crypt: '加解密', settings: '设置' };
   $('pageTitle').textContent = titles[name] || '';
 
   if (name === 'clean' && !state.clean && !state.cleanBusy) loadClean();
@@ -199,10 +199,12 @@ async function scanNet() {
 }
 
 function explainError(res) {
-  if (res.error === 'UAC_CANCELLED') return '已取消管理员授权，本次未做任何修改';
-  if (res.error === 'ELEVATED_FAILED') return '提权执行失败：' + (res.detail || '');
-  if (res.error === 'BACKEND_FAILED') return '调用本地程序失败：' + (res.detail || '');
-  if (res.error === 'NEED_ADMIN') return '此操作需要管理员权限';
+  // 主进程统一包装会补 userMessage（中文 + 处理建议），优先用它
+  if (res && res.userMessage) return String(res.userMessage);
+  if (res && res.error === 'UAC_CANCELLED') return '已取消管理员授权，本次未做任何修改';
+  if (res && res.error === 'ELEVATED_FAILED') return '提权执行失败：' + (res.detail || '');
+  if (res && res.error === 'BACKEND_FAILED') return '调用本地程序失败：' + (res.detail || '');
+  if (res && res.error === 'NEED_ADMIN') return '此操作需要管理员权限';
   return '操作失败';
 }
 
@@ -309,7 +311,7 @@ function renderClean() {
     const cb = document.createElement('input');
     cb.type = 'checkbox';
     // 谨慎项默认不勾选
-    cb.checked = it.safety !== 'careful';
+    cb.checked = false;   // 清理是永久删除：默认一个都不勾，必须用户主动选
     cb.addEventListener('change', updateCleanFooter);
 
     const mid = document.createElement('div');
@@ -497,6 +499,9 @@ async function loadClean() {
 async function doClean() {
   const sel = selectedCleanItems();
   if (!sel.length || state.cleanBusy) return;
+
+  // 首次使用确权（合规要求）：只弹一次，之后写 consent.json
+  if (!(await consentGate('清理磁盘垃圾'))) return;
 
   // 会改动系统状态的项，无论总开关如何都要确认一次
   const RISKY = ['winsxs', 'drivers', 'restorepoints', 'windows-old', 'hiberfil', 'user-profiles'];
@@ -854,6 +859,16 @@ function bindEvents() {
   $('btnShareNew').addEventListener('click', newShare);
   $('btnSmbTest').addEventListener('click', runSmbTest);
   $('btnPrnRefresh').addEventListener('click', () => { printerState.data = null; loadPrinters(); });
+
+  // 电源与唤醒（这两个按钮此前没有任何绑定，点了没反应）
+  $('btnPowerRefresh').addEventListener('click', () => loadPower());
+  $('btnPowerApply').addEventListener('click', async () => {
+    if (!window.confirm('把熄屏/睡眠超时恢复为系统默认，并关闭屏保锁屏？\n\n会调用 powercfg 改写当前用户的电源方案，随时可在系统设置里改回。')) return;
+    const r = await window.api.powerApply();
+    if (r && r.ok) toast('电源超时已修复', 'ok');
+    else toast('修复失败：' + ((r && (r.userMessage || r.detail || r.error)) || '未知错误'), 'err');
+    loadPower();
+  });
   // 抓包
   $('btnCapOpen').addEventListener('click', openCapture);
   $('btnCapOpenBrowser').addEventListener('click', async () => {
@@ -1373,7 +1388,10 @@ async function cleanBig() {
   const bytes = picked.reduce((s, it) => s + (it.bytes || 0), 0);
   const sample = picked.slice(0, 5).map(it => '· ' + it.path).join('\n');
   const more = picked.length > 5 ? `\n… 另有 ${picked.length - 5} 个` : '';
-  if (!window.confirm(`把 ${picked.length} 个文件（${fmtSize(bytes)}）移到回收站？\n\n${sample}${more}\n\n删除后仍可从回收站还原。`)) return;
+  // 一次最多提交 300 个（后端限制），超出要明说，不能静默截断
+  const truncated = picked.length > 300 ? `\n\n注意：单次最多提交 300 个，本次只会处理前 300 个。` : '';
+  if (!window.confirm(`把 ${picked.length} 个文件（${fmtSize(bytes)}）移到回收站？\n\n${sample}${more}${truncated}\n\n删除后仍可从回收站还原。`)) return;
+  if (!(await consentGate('删除大文件'))) return;
   $('btnBigClean').disabled = true;
   toast('正在移到回收站…');
   try {
@@ -2771,7 +2789,12 @@ async function exportSharePerms() {
 }
 
 async function importSharePerms() {
-  const dry = window.confirm('先做一次“预演”看看会改什么？\n\n确定=预演（不改系统）；取消=直接执行');
+  // 三选一太容易点错：默认只做预演，真正执行要再确认一次
+  const dry = !window.confirm('先做一次“预演”看看会改什么？\n\n确定 = 预演（不改系统）\n取消 = 不预演，直接进入执行确认');
+  if (!dry) {
+    const go = window.confirm('直接导入共享权限？会立刻修改本机共享、共享权限与 NTFS ACL。\n\n确定 = 立即执行；取消 = 回到列表');
+    if (!go) return;
+  }
   const r = await window.api.smbImport({ dryRun: dry, mode: 'merge' });
   if (!r || r.cancelled) return;
   if (r.error) { toast('导入失败：' + r.error, 'err'); return; }
@@ -3091,6 +3114,10 @@ async function exportSnapshot() {
 async function importSnapshot(dryRun) {
   const sections = snapSections();
   if (!sections.length) { toast('至少选择一个分节', 'err'); return; }
+  if (!dryRun) {
+    const ok = window.confirm('执行导入会立刻修改本机的计划任务、映射盘、打印机、防火墙、hosts、电源与右键菜单。\n\n建议先「预演导入」看一遍差异。确定继续？');
+    if (!ok) return;
+  }
   const r = await window.api.snapshotImport({ sections, dryRun });
   if (!r || r.cancelled) return;
   if (r.error) { toast('导入失败：' + r.error, 'err'); return; }
@@ -3380,6 +3407,12 @@ function renderCapProbes() {
 
 function exportHar() {
   if (!capState.entries.length) { toast('还没有可导出的请求', 'err'); return; }
+  // HAR 默认脱敏：Cookie / Authorization / Set-Cookie 这类凭据不写进导出文件
+  const SENSITIVE_HEADERS = /^(cookie|set-cookie|authorization|proxy-authorization|x-api-key|x-auth-token)$/i;
+  const redactHeaders = (obj) => Object.entries(obj || {}).map(([name, value]) => ({
+    name,
+    value: SENSITIVE_HEADERS.test(String(name).trim()) ? '<已脱敏>' : String(value)
+  }));
   const entries = capState.entries.map(e => ({
     startedDateTime: new Date().toISOString(),
     time: 0,
@@ -3387,7 +3420,7 @@ function exportHar() {
       method: e.method,
       url: e.url,
       httpVersion: 'HTTP/1.1',
-      headers: Object.entries(e.reqHeaders || {}).map(([name, value]) => ({ name, value: String(value) })),
+      headers: redactHeaders(e.reqHeaders),
       queryString: [],
       cookies: [],
       headersSize: -1,
@@ -3398,7 +3431,7 @@ function exportHar() {
       status: Number(e.status) || 0,
       statusText: '',
       httpVersion: 'HTTP/1.1',
-      headers: Object.entries(e.resHeaders || {}).map(([name, value]) => ({ name, value: String(value) })),
+      headers: redactHeaders(e.resHeaders),
       cookies: [],
       content: { size: (e.body || '').length, mimeType: e.mime || '', text: e.body || '' },
       redirectURL: '',
@@ -3410,7 +3443,7 @@ function exportHar() {
   }));
   const har = { log: { version: '1.2', creator: { name: 'SafeCenter Capture', version: '1.0' }, entries } };
   window.api.capExportHar(JSON.stringify(har)).then(r => {
-    if (r && r.ok) toast('已导出 HAR：' + r.file, 'ok');
+    if (r && r.ok) toast('已导出 HAR（Cookie / Authorization 已脱敏）：' + r.file, 'ok');
     else if (r && !r.cancelled) toast('导出失败：' + (r.msg || ''), 'err');
   });
 }
@@ -3885,9 +3918,15 @@ async function exportSchemeFile() {
   if (cryptState.steps.length) {
     list.push({ version: 2, name: '当前方案-' + new Date().toISOString().slice(0, 16).replace('T', ' '), createdAt: new Date().toISOString(), note: '导出时的工作台当前步骤', inputEnc: $('cryptInEnc').value, outputEnc: $('cryptOutEnc').value, steps: cryptState.steps });
   }
-  const redact = window.confirm('导出时是否脱敏？\n\n确定 = 脱敏（去掉口令、密钥、私钥、签名等敏感值，保留结构与算法）\n取消 = 完整导出（含敏感值）');
-  const outList = redact ? list.map(redactScheme) : list;
-  const json = JSON.stringify({ version: 2, redacted: redact, schemes: outList }, null, 2);
+  // 默认脱敏：要把明文口令/私钥写出去，必须再确认一次
+  const redact = window.confirm('导出时是否脱敏？\n\n确定 = 脱敏（去掉口令、密钥、私钥、签名等敏感值，保留结构与算法）\n取消 = 进入“完整导出”确认');
+  let finalRedact = redact;
+  if (!redact) {
+    if (!window.confirm('确认完整导出？导出的 JSON 里会包含明文口令 / 私钥 / 密钥，请勿外发或提交到仓库。')) return;
+    finalRedact = false;
+  }
+  const outList = finalRedact ? list.map(redactScheme) : list;
+  const json = JSON.stringify({ version: 2, redacted: finalRedact, schemes: outList }, null, 2);
   const r = await window.api.schemeExportFile({ name: redact ? '加解密方案-脱敏' : '加解密方案', json });
   if (r && r.ok) toast('已导出 ' + list.length + ' 个方案：' + r.file, 'ok');
   else if (r && !r.cancelled) toast('导出失败：' + (r.msg || ''), 'err');
@@ -4316,7 +4355,8 @@ async function installUpdate() {
 async function openQuarantine() {
   const res = await window.api.recoveryList();
   const items = (res && res.items) || [];
-  if (!items.length) { toast('隔离区为空', 'ok'); return; }
+  // 说明清楚：清理（垃圾/缓存）是永久删除，不会进隔离区；隔离区目前只接"可恢复"的删除动作。
+  if (!items.length) { toast('隔离区为空：垃圾清理是永久删除，不进隔离区；大文件删除走系统回收站', 'ok'); return; }
   const mask = document.createElement('div');
   mask.style.cssText = 'position:fixed;inset:0;z-index:9998;background:rgba(15,23,42,.38);display:flex;align-items:center;justify-content:center';
   const box = document.createElement('div');

@@ -1,8 +1,33 @@
 {
   "ok": true,
-  "passed": 13,
-  "total": 13,
+  "passed": 18,
+  "total": 18,
   "results": [
+    {
+      "id": "A9-00",
+      "name": "进入系统页时进程按内存倒序（默认排序生效）",
+      "ok": true,
+      "detail": {
+        "state": {
+          "sortKey": "memKB",
+          "sortDir": "desc",
+          "query": "",
+          "page": 1,
+          "pageSize": 20,
+          "total": 302,
+          "matched": 302,
+          "pages": 16,
+          "selected": 0
+        },
+        "aria": "descending",
+        "first3": [
+          "694 MB",
+          "508 MB",
+          "501 MB"
+        ],
+        "sortedDesc": true
+      }
+    },
     {
       "id": "A9-01",
       "name": "名称表头：升序 → 降序 → 恢复原序（含 aria-sort）",
@@ -18,6 +43,29 @@
           "noneStateCleared": true
         },
         "rows": 20
+      }
+    },
+    {
+      "id": "A9-00b",
+      "name": "进入服务列表时按状态升序（运行中在前）",
+      "ok": true,
+      "detail": {
+        "state": {
+          "sortKey": "state",
+          "sortDir": "asc",
+          "query": "",
+          "page": 1,
+          "pageSize": 20,
+          "total": 741,
+          "matched": 741,
+          "pages": 38,
+          "selected": 0
+        },
+        "firstStates": [
+          "运行中",
+          "运行中",
+          "运行中"
+        ]
       }
     },
     {
@@ -68,15 +116,24 @@
       }
     },
     {
+      "id": "A9-03b",
+      "name": "切换「进程 / 服务」Tab 后页码保留（只清搜索词）",
+      "ok": true,
+      "detail": {
+        "procPageBefore": "第 2/16 页",
+        "procPageAfter": "第 2/16 页"
+      }
+    },
+    {
       "id": "A9-04",
       "name": "排序后点「结束」命中的是当前行 PID",
       "ok": true,
       "detail": {
         "row": {
-          "pid": "68",
-          "name": "ai-agent.exe"
+          "pid": "556",
+          "name": "conhost.exe"
         },
-        "confirm": "结束进程「ai-agent.exe」（PID 68）？\n\n未保存的数据会丢失；系统关键进程会被后端拒绝。"
+        "confirm": "结束进程「conhost.exe」（PID 556）？\n\n未保存的数据会丢失；系统关键进程会被后端拒绝。"
       }
     },
     {
@@ -96,6 +153,31 @@
         ],
         "pickedRows": 3,
         "footer": "已选 3 项 · 1.1 GB"
+      }
+    },
+    {
+      "id": "A9-05b",
+      "name": "筛选态下取消全选 → 清空全部选择（不残留隐藏项）",
+      "ok": true,
+      "detail": {
+        "allFive": {
+          "picked": [
+            "C:\\fake\\alpha.bin",
+            "C:\\fake\\bravo.bin",
+            "C:\\fake\\charlie.bin",
+            "C:\\fake\\delta.bin",
+            "C:\\fake\\echo.bin"
+          ],
+          "footer": "已选 5 项 · 1.3 GB",
+          "chk": true
+        },
+        "visibleAfterFilter": 1,
+        "afterUncheck": {
+          "picked": [],
+          "footer": "已选 0 项 · 0 B",
+          "chk": false,
+          "ind": false
+        }
       }
     },
     {
@@ -137,7 +219,7 @@
       "name": "取消运行中任务：状态「已取消」且子进程结束",
       "ok": true,
       "detail": {
-        "id": "task-1796889391939-73",
+        "id": "task-1796908444125-6",
         "cancel": {
           "ok": true,
           "error": ""
@@ -152,7 +234,7 @@
       "name": "连续任务按开始时间倒序、无重复",
       "ok": true,
       "detail": {
-        "count": 20,
+        "count": 9,
         "unique": true,
         "sortedDesc": true,
         "labels": [
@@ -164,11 +246,30 @@
       }
     },
     {
+      "id": "A4-06",
+      "name": "并发两个任务：取消其一，另一个不受影响",
+      "ok": true,
+      "detail": {
+        "a": "task-1796908454209-11",
+        "b": "task-1796908454200-10",
+        "cancelA": {
+          "ok": true,
+          "error": ""
+        },
+        "aState": "cancelled",
+        "bStateDuring": "running",
+        "cancelB": {
+          "ok": true,
+          "error": ""
+        }
+      }
+    },
+    {
       "id": "A9-P1",
       "name": "页面切换 ≤1s（系统 / 清理 / 大文件）",
       "ok": true,
       "detail": {
-        "sys": 3,
+        "sys": 4,
         "clean": 0,
         "big": 0
       }
@@ -180,7 +281,7 @@
       "detail": {
         "legacyFlag": true,
         "widgetMounted": false,
-        "rows": 357,
+        "rows": 314,
         "pager": 0,
         "oldResizeGrips": 6
       }

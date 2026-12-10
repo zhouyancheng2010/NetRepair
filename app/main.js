@@ -4,7 +4,9 @@ const fs = require('fs');
 const __T0 = Date.now();
 function markStartup(tag) {
   try {
-    const dir = path.join(process.env.APPDATA || '', 'safe-center');
+    // 用 app.getPath('userData')：正常是 %APPDATA%\safe-center，验收时可用 --user-data-dir 隔离
+    let dir;
+    try { dir = app.getPath('userData'); } catch (e) { dir = path.join(process.env.APPDATA || '', 'safe-center'); }
     fs.mkdirSync(dir, { recursive: true });
     fs.appendFileSync(path.join(dir, 'startup.log'), String(Date.now() - __T0) + '\t' + tag + '\n', 'utf8');
   } catch (e) {}
@@ -13,6 +15,84 @@ const { execFile } = require('child_process');
 const os = require('os');
 const http = require('http');
 const { spawn, spawnSync } = require('child_process');
+const errorsMod = require('./errors');
+const audit = require('./audit');
+
+/* ---------------- 安全基座（必须最先安装） ----------------
+ * 1) IPC 统一包装放在文件顶部：所有 handler 都获得 userMessage 兜底与审计，
+ *    不再依赖"某行之后注册"（旧实现有 62 个通道漏审）。
+ * 2) PS 参数一律加引号，只有严格白名单形状的开关才裸传（旧实现值以 - 开头即免引号 → 可注入）。
+ * 3) 路径判定先解 \\?\ / 8.3 / junction，再比系统目录前缀。
+ */
+const AUDITED_CHANNELS = new Set([
+  'clean', 'fix', 'fixAll', 'scan', 'svcCtl', 'procKill', 'harden', 'bsodFix', 'ldCtl',
+  'printerAction', 'snapshotImport', 'restartExplorer', 'powerApply', 'ctxBatch',
+  'usersAction', 'usersImport', 'usersImportCsv', 'credAction', 'credImport', 'smbAction', 'smbImport',
+  'startupAction', 'qaRestore', 'qaImportRestore', 'qaAutoTask', 'updateInstall', 'cryptRun',
+]);
+
+function currentUser() {
+  try { return String(process.env.USERNAME || os.userInfo().username || ''); } catch (e) { return ''; }
+}
+
+/** 审计目标：去掉口令/密钥类字段，避免把明文写进审计日志。 */
+function auditTarget(channel, req) {
+  if (channel === 'cryptRun') return '[redacted]';
+  try {
+    const o = req && typeof req === 'object' ? Object.assign({}, req) : {};
+    ['password', 'passphrase', 'pass', 'secret', 'key', 'privateKey', 'token', 'credential'].forEach((k) => {
+      if (o[k] !== undefined) o[k] = '***';
+    });
+    return String(JSON.stringify(o)).slice(0, 200);
+  } catch (e) { return ''; }
+}
+
+const __origIpcHandle = ipcMain.handle.bind(ipcMain);
+ipcMain.handle = (channel, fn) => __origIpcHandle(channel, async (event, req) => {
+  const res = await fn(event, req);
+  if (res && typeof res === 'object' && res.ok === false && !res.userMessage) {
+    try { res.userMessage = errorsMod.toUserMessage(res.error || res.detail || '操作失败'); } catch (e) {}
+  }
+  if (AUDITED_CHANNELS.has(channel)) {
+    try {
+      audit.log({
+        action: channel,
+        target: auditTarget(channel, req),
+        result: (res && res.ok === false) ? 'fail' : 'ok',
+        detail: (res && res.error) || '',
+        user: currentUser(),
+      });
+    } catch (e) {}
+  }
+  return res;
+});
+
+/** 只允许 --Xxx / -Xxx 这种"纯开关"裸传，其余一律单引号包裹（' 翻倍）。实现见 app/ps-args.js。 */
+const psArgs = require('./ps-args');
+const psQuote = psArgs.psQuote;
+const psArg = psArgs.psArg;
+
+// 路径安全判定放在独立模块里，便于单测（见 test/path-guard.test.js）
+const pathGuard = require('./path-guard');
+const normWinPath = pathGuard.normWinPath;
+const realWinPath = pathGuard.realWinPath;
+const isProtectedPath = pathGuard.isProtectedPath;
+
+/**
+ * 仅管理员可写的临时脚本目录（替代 %TEMP%，堵掉"先写脚本、再 UAC 执行"的 TOCTOU）。
+ * 权限：SYSTEM 与 Administrators 完全控制，其余无访问。
+ */
+function secureScriptDir() {
+  const dir = path.join(process.env.ProgramData || 'C:\\ProgramData', 'safe-center', 'run');
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    spawnSync('icacls', [dir, '/inheritance:r', '/grant:r',
+      '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F'], { windowsHide: true });
+  } catch (e) {
+    logLine('WARN', 'secureScriptDir: ' + e.message);
+  }
+  return dir;
+}
 
 const EXE_NAME = 'NetRepair.exe';
 
@@ -124,6 +204,23 @@ function createWindow(viewOverride) {
   });
   // 开机自启时静默启动（--hidden），不弹窗
   const startHidden = process.argv.includes('--hidden');
+  // 导航守卫：主窗口只允许停留在本地 index.html。
+  // 少了这一层，任何能把页面导航走的注入（例如局域网设备名 innerHTML）都会让 preload 重新执行并交出全部 IPC。
+  const APP_URL = new URL('file:///' + path.join(__dirname, 'renderer', 'index.html').replace(/\\/g, '/')).href;
+  win.webContents.on('will-navigate', (e, url) => {
+    if (String(url).split('#')[0] !== APP_URL.split('#')[0]) {
+      logLine('WARN', 'blocked will-navigate: ' + String(url).slice(0, 200));
+      e.preventDefault();
+    }
+  });
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    logLine('WARN', 'blocked window.open: ' + String(url).slice(0, 200));
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-attach-webview', (e) => {
+    logLine('WARN', 'blocked will-attach-webview');
+    e.preventDefault();
+  });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'), {
     hash: viewOverride || parseViewArg(process.argv) || process.env.NETREPAIR_VIEW || ''
   });
@@ -318,13 +415,14 @@ function callStreaming(args, onProgress, meta) {
 async function callElevated(args) {
   const out = path.join(os.tmpdir(), `netrepair-elev-${Date.now()}.json`);
   const allArgs = [...args, '--out', out];
+  // 每个参数用 PS 单引号串包起来（内部 ' 翻倍），避免参数里的引号/分号截断脚本
   const quoted = allArgs
-    .map(a => `'"${String(a).replace(/"/g, '""')}"'`)
+    .map(a => psQuote('"' + String(a).replace(/"/g, '""') + '"'))
     .join(',');
   const ps = [
     `$ErrorActionPreference='Stop'`,
     `try {`,
-    `  $p = Start-Process -FilePath '${EXE}' -ArgumentList ${quoted} -Verb RunAs -PassThru -Wait -WindowStyle Hidden`,
+    `  $p = Start-Process -FilePath ${psQuote(EXE)} -ArgumentList ${quoted} -Verb RunAs -PassThru -Wait -WindowStyle Hidden`,
     `  exit $p.ExitCode`,
     `} catch { exit 1223 }`
   ].join('; ');
@@ -398,7 +496,14 @@ ipcMain.handle('bsodFix', async (event, action) => {
   const act = String(action || '');
   const allowed = ['enable-dump','clear-dumps','quick','faststartup','sfc','chkdsk'];
   if (!allowed.includes(act)) return { ok: false, error: 'BAD_ACTION' };
+  // sfc/chkdsk 可能跑几十分钟：登记到任务中心（提权阶段不可取消，但至少可见）
+  const taskId = taskStart({ type: 'bsod', label: '蓝屏修复：' + act });
+  if (taskId) taskUpdate(taskId, { message: '需要管理员权限，等待 UAC 授权…' });
   const res = await callElevated(['--bsodfix', act]);
+  if (taskId) {
+    if (res && res.error) taskSettle(taskId, { ok: false, error: res.detail || res.error });
+    else taskSettle(taskId, { ok: true, result: taskSummaryOf(res) });
+  }
   logLine('INFO', 'bsodfix ' + act + ' -> ' + JSON.stringify(res && res.ok));
   return res;
 });
@@ -688,6 +793,10 @@ function httpPutJson(url, body, user, pass) {
 ipcMain.handle('deviceUpload', async (event, cfg) => {
   const c = cfg || {};
   if (!c.url) return { ok: false, error: 'NO_URL' };
+  // 设备清单含主机名 + 全网 MAC，禁止明文 HTTP 外发
+  let parsed = null;
+  try { parsed = new URL(String(c.url)); } catch (e) { return { ok: false, error: 'BAD_URL' }; }
+  if (parsed.protocol !== 'https:') return { ok: false, error: '仅支持 HTTPS 上传（避免设备清单被明文嗅探）' };
   const payload = JSON.stringify({
     devices: loadDeviceBook(),
     uploaded: new Date().toISOString(),
@@ -780,21 +889,20 @@ ipcMain.handle('showInFolder', async (event, p) => {
 
 /* ---------------- 大文件清理（移到回收站，可还原） ---------------- */
 ipcMain.handle('trashFiles', async (event, paths) => {
-  const list = Array.isArray(paths) ? paths.slice(0, 300) : [];
-  const result = { ok: true, deleted: 0, bytes: 0, failed: [] };
-  const winRoot = (process.env.SystemRoot || 'C:\\Windows').toLowerCase();
-  const progRoot = (process.env.ProgramFiles || 'C:\\Program Files').toLowerCase();
+  const all = Array.isArray(paths) ? paths : [];
+  const list = all.slice(0, 300);
+  const result = { ok: true, deleted: 0, bytes: 0, failed: [], truncated: all.length > list.length };
 
   for (const raw of list) {
     try {
-      const abs = path.resolve(String(raw || ''));
-      const st = fs.lstatSync(abs);
-      if (!st.isFile()) { result.failed.push({ path: abs, error: '不是普通文件' }); continue; }
-      const lower = abs.toLowerCase();
-      if (lower.startsWith(winRoot + '\\') || lower.startsWith(progRoot.toLowerCase() + '\\')) {
+      // 解掉 \\?\ / 8.3 / junction 之后再判系统目录：旧实现只做字符串前缀比较，可被绕过
+      const abs = realWinPath(raw);
+      if (isProtectedPath(abs)) {
         result.failed.push({ path: abs, error: '系统/程序目录，已拒绝' });
         continue;
       }
+      const st = fs.lstatSync(abs);
+      if (!st.isFile()) { result.failed.push({ path: abs, error: '不是普通文件' }); continue; }
       await shell.trashItem(abs);          // 走回收站，误删可还原
       result.deleted += 1;
       result.bytes += st.size;
@@ -803,7 +911,7 @@ ipcMain.handle('trashFiles', async (event, paths) => {
     }
   }
   result.ok = result.failed.length === 0;
-  logLine('INFO', `trashFiles deleted=${result.deleted}/${list.length} bytes=${result.bytes} failed=${result.failed.length}`);
+  logLine('INFO', `trashFiles deleted=${result.deleted}/${list.length} bytes=${result.bytes} failed=${result.failed.length} truncated=${result.truncated}`);
   auditSys('trash', String(list.length), { ok: result.ok, error: result.failed.length ? result.failed[0].error : '', name: result.deleted + ' 个文件' });
   return result;
 });
@@ -817,10 +925,9 @@ ipcMain.handle('estimate', async (event, id) => {
 
 /* ---------------- 共享（SMB）/ 用户 / 凭据 ---------------- */
 // 这些模块涉及的系统对象（共享、会话、ACL、凭据、本地账户）用 PS 批处理产出 JSON；
-// 脚本放在 app/ps/*.ps1，运行时复制到临时目录执行，避免把大段 PS 塞进 JS。
+// 脚本放在 app/ps/*.ps1，运行时复制到管理员专属目录执行，避免把大段 PS 塞进 JS。
 function psScript(name) { return path.join(__dirname, 'ps', name); }
 function tmpName(ext) { return path.join(os.tmpdir(), `nr-${Date.now()}-${Math.random().toString(16).slice(2, 7)}.${ext}`); }
-function psQuote(s) { return "'" + String(s).replace(/'/g, "''") + "'"; }
 
 // 运行脚本，把 -Out 写到 outFile；返回退出码
 // taskId（可选）：登记到任务中心后，可被“取消”杀掉这个 powershell 子进程
@@ -829,18 +936,19 @@ function runPS(name, args, elevated, outFile, taskId) {
     let script;
     try { script = fs.readFileSync(psScript(name), 'utf8').replace(/^\uFEFF/, ''); }
     catch (e) { return resolve(-1); }
-    const wrapper = tmpName('ps1');
+    // wrapper 写在管理员专属目录（SYSTEM + Administrators），%TEMP% 路径可预测且同用户可写，
+    // 旧实现存在“先写脚本、再 UAC 执行”的 TOCTOU。
+    const wrapper = path.join(secureScriptDir(), `nr-${Date.now()}-${Math.random().toString(16).slice(2, 7)}.ps1`);
     try {
       // 目标脚本内容内联进 wrapper，避免 asar 路径无法被 powershell 直接读取
       const code = script + "\n";
-      const psArg = (s) => (/^-[A-Za-z]/.test(String(s)) ? String(s) : psQuote(s));
       const invoke = `& { ${code} } ${(args || []).map(psArg).join(' ')} -Out ${psQuote(outFile)}`;
       fs.writeFileSync(wrapper, '\uFEFF' + invoke, 'utf8');
     } catch (e) { return resolve(-1); }
     const done = (code) => { try { fs.unlinkSync(wrapper); } catch (e) {} resolve(code); };
     let child;
     if (elevated) {
-      const inner = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + wrapper + '"';
+      const inner = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' + psQuote(wrapper);
       const cmd = "$ErrorActionPreference='Stop'; try { $p = Start-Process -FilePath 'powershell.exe' -ArgumentList " + psQuote(inner) + " -Verb RunAs -PassThru -Wait -WindowStyle Hidden; exit $p.ExitCode } catch { exit 1223 }";
       child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', cmd], { windowsHide: true });
     } else {
@@ -1479,8 +1587,23 @@ ipcMain.on('cap-tab-created', (event, msg) => {
   if (wc) capAttach(wc);
 });
 
+/** 抓包只允许 http/https，挡掉 file: / javascript: / data: 这类会把本地文件或脚本塞进 webview 的方案。 */
+function capSafeUrl(url) {
+  const s = String(url || '').trim();
+  if (!s) return capHome();
+  try {
+    const u = new URL(/^[a-z]+:\/\//i.test(s) ? s : 'http://' + s);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    return u.href;
+  } catch (e) {
+    return null;
+  }
+}
+
 async function capOpenInternal(url, useProbe) {
-  url = String(url || '').trim() || capHome();
+  const safe = capSafeUrl(url);
+  if (!safe) return { ok: false, error: '只支持 http/https 地址' };
+  url = safe;
   capProbeOn = useProbe !== false;
   if (capWin && !capWin.isDestroyed()) { try { capWin.destroy(); } catch (e) {} capWin = null; }
   capWin = new BrowserWindow({
@@ -1510,7 +1633,9 @@ ipcMain.handle('capOpen', async (event, opts) => {
 ipcMain.handle('capNavigate', async (event, opts) => {
   const url = String((opts || {}).url || '').trim();
   if (!capWin || capWin.isDestroyed()) return capOpenInternal(url, capProbeOn);
-  capCmd('navigate', { url });
+  const safe = capSafeUrl(url);
+  if (!safe) return { ok: false, error: '只支持 http/https 地址' };
+  capCmd('navigate', { url: safe });
   return { ok: true };
 });
 
@@ -1648,10 +1773,8 @@ async function refreshPower() {
 /* ---------------- 在线更新（GitHub Release） ---------------- */
 const https = require('https');
 const updater = require('./updater');
-const audit = require('./audit');
 const diagnostics = require('./diagnostics');
 const compliance = require('./compliance');
-const errorsMod = require('./errors');
 const recovery = require('./recovery');
 const cleaner = require('./cleaner');
 const taskCenter = require('./task-center');
@@ -1746,24 +1869,12 @@ function taskSummaryOf(res) {
   return Object.keys(out).length ? out : null;
 }
 
-// 通用审计：对关键操作统一落盘（不侵入各 handler）
-const AUDITED_CHANNELS = new Set(['clean', 'fix', 'fixAll', 'usersAction', 'credAction', 'smbAction', 'startupAction', 'powerKill', 'qaRestore', 'qaImportRestore', 'cryptRun']);
-const __origIpcHandle = ipcMain.handle.bind(ipcMain);
-ipcMain.handle = (channel, fn) => __origIpcHandle(channel, async (event, req) => {
-  const res = await fn(event, req);
-  if (res && typeof res === 'object' && res.ok === false && !res.userMessage) {
-    try { res.userMessage = errorsMod.toUserMessage(res.error || res.detail || '操作失败'); } catch (e) {}
-  }
-  if (AUDITED_CHANNELS.has(channel)) {
-    try {
-      audit.log({ action: channel, target: String(JSON.stringify(req || {})).slice(0, 200), result: (res && res.ok === false) ? 'fail' : 'ok', detail: (res && res.error) || '' });
-    } catch (e) {}
-  }
-  return res;
-});
+// 通用审计与 userMessage 兜底已在本文件顶部统一安装（见 AUDITED_CHANNELS / ipcMain.handle 包装），
+// 这里只保留更新相关状态。
 const UPDATE_REPO = 'zhouyancheng2010/NetRepair';
 let updateCache = { latest: '', url: '', size: 0, notes: '', at: 0 };
 let updateDownloaded = '';
+let updateVerified = false;
 
 function cmpVersion(a, b) {
   const pa = String(a || '0').split('.').map(n => parseInt(n, 10) || 0);
@@ -1864,6 +1975,8 @@ ipcMain.handle('updateCheck', async () => {
 ipcMain.handle('updateDownload', async (event) => {
   try {
     if (!updateCache.url) return { ok: false, error: '还没有检查到可下载的版本' };
+    // fail-closed：没有 SHA256 校验文件就不下载、不安装（旧实现会 verified=false 继续安装）
+    if (!updateCache.shaUrl) return { ok: false, error: '该版本没有提供 SHA256 校验文件，已拒绝自动更新' };
     const dir = path.join(app.getPath('temp'), 'SafeCenter-Update');
     fs.mkdirSync(dir, { recursive: true });
     const dest = path.join(dir, 'SafeCenter-' + updateCache.latest + '-Setup.exe');
@@ -1872,15 +1985,14 @@ ipcMain.handle('updateDownload', async (event) => {
       try { wc.send('update-progress', { got, total, pct: total ? Math.round(got * 100 / total) : 0 }); } catch (e) {}
     });
     let verified = false;
-    if (updateCache.shaUrl) {
-      const txt = await httpsText(updateCache.shaUrl);
-      const expected = updater.parseShaFile(txt);
-      if (!expected) { try { fs.unlinkSync(dest); } catch (e) {} return { ok: false, error: '校验文件格式不正确，已取消安装' }; }
-      const v = await updater.verifyFile(dest, expected);
-      if (!v.ok) { try { fs.unlinkSync(dest); } catch (e) {} return { ok: false, error: '安装包校验失败（SHA256 不匹配），已删除下载文件' }; }
-      verified = true;
-    }
+    const txt = await httpsText(updateCache.shaUrl);
+    const expected = updater.parseShaFile(txt);
+    if (!expected) { try { fs.unlinkSync(dest); } catch (e) {} return { ok: false, error: '校验文件格式不正确，已取消安装' }; }
+    const v = await updater.verifyFile(dest, expected);
+    if (!v.ok) { try { fs.unlinkSync(dest); } catch (e) {} return { ok: false, error: '安装包校验失败（SHA256 不匹配），已删除下载文件' }; }
+    verified = true;
     updateDownloaded = dest;
+    updateVerified = true;
     return { ok: true, path: dest, size: fs.statSync(dest).size, verified };
   } catch (e) { return { ok: false, error: e.message }; }
 });
@@ -1982,14 +2094,13 @@ ipcMain.handle('updateFromFile', async () => {
     });
     if (r.canceled || !r.filePaths.length) return { ok: false, cancelled: true };
     const file = r.filePaths[0];
-    let verified = false;
+    // fail-closed：手动升级也必须提供同名 .sha256，否则不予执行（旧实现没有就直装）
     const sha = file + '.sha256';
-    if (fs.existsSync(sha)) {
-      const expected = updater.parseShaFile(fs.readFileSync(sha, 'utf8'));
-      const v = await updater.verifyFile(file, expected || '');
-      if (!v.ok) return { ok: false, error: '安装包校验失败（与 .sha256 不匹配）' };
-      verified = true;
-    }
+    if (!fs.existsSync(sha)) return { ok: false, error: '同目录缺少 .sha256 校验文件，已拒绝安装' };
+    const expected = updater.parseShaFile(fs.readFileSync(sha, 'utf8'));
+    if (!expected) return { ok: false, error: '.sha256 内容格式不正确，已拒绝安装' };
+    const v = await updater.verifyFile(file, expected);
+    if (!v.ok) return { ok: false, error: '安装包校验失败（与 .sha256 不匹配）' };
     const isMsi = /\.msi$/i.test(file);
     const child = require('child_process').spawn(
       isMsi ? 'msiexec.exe' : file,
@@ -1998,7 +2109,7 @@ ipcMain.handle('updateFromFile', async () => {
     );
     child.unref();
     setTimeout(() => { try { isQuitting = true; app.quit(); } catch (e) {} }, 1500);
-    return { ok: true, file, verified };
+    return { ok: true, file, verified: true };
   } catch (e) { return { ok: false, error: e.message }; }
 });
 
@@ -2065,6 +2176,8 @@ ipcMain.handle('consentAccept', async () => {
 ipcMain.handle('updateInstall', async () => {
   try {
     if (!updateDownloaded || !fs.existsSync(updateDownloaded)) return { ok: false, error: '安装包尚未下载' };
+    // 只有通过 SHA256 校验的包才允许执行（配合 updateDownload 的 fail-closed）
+    if (!updateVerified) return { ok: false, error: '安装包未通过校验，已拒绝安装' };
     const { spawn } = require('child_process');
     const child = spawn(updateDownloaded, ['/S'], { detached: true, stdio: 'ignore' });
     child.unref();
@@ -2463,7 +2576,7 @@ ipcMain.handle('clean', async (event, ids) => {
 });
 
 /* ---------- 设置 ---------- */
-const SETTINGS_DEFAULT = { autoScan: true, showAdvanced: true, confirmClean: false, closeToTray: true, windowBounds: null };
+const SETTINGS_DEFAULT = { autoScan: true, showAdvanced: true, confirmClean: true, closeToTray: true, windowBounds: null };
 
 function settingsFile() {
   return path.join(app.getPath('userData'), 'settings.json');

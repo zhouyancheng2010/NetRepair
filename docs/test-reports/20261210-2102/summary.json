@@ -1,0 +1,85 @@
+﻿{
+    "version":  "2.4.108",
+    "exePath":  "I:\\安装包\\NetRepair\\dist\\安全卫士-2.4.108-win32-x64\\安全卫士.exe",
+    "time":  "2026-12-10T21:02:08",
+    "env":  {
+                "os":  "Microsoft Windows NT 10.0.26200.0",
+                "ps":  "5.1.26100.8737"
+            },
+    "L1":  {
+               "ok":  true,
+               "pass":  266,
+               "fail":  0
+           },
+    "L2":  {
+               "cases":  [
+                             {
+                                 "ok":  false,
+                                 "script":  "users",
+                                 "error":  "",
+                                 "ms":  2580
+                             },
+                             {
+                                 "ok":  false,
+                                 "script":  "startup",
+                                 "error":  "",
+                                 "ms":  3831
+                             },
+                             {
+                                 "ok":  false,
+                                 "script":  "printer",
+                                 "error":  "",
+                                 "ms":  4852
+                             },
+                             {
+                                 "ok":  false,
+                                 "script":  "smb-status",
+                                 "error":  "",
+                                 "ms":  14941
+                             },
+                             {
+                                 "ok":  true,
+                                 "script":  "power",
+                                 "error":  "",
+                                 "ms":  8058
+                             },
+                             {
+                                 "ok":  true,
+                                 "script":  "quickaccess",
+                                 "error":  "",
+                                 "ms":  4969
+                             }
+                         ],
+               "ok":  false
+           },
+    "L3":  {
+               "ok":  true,
+               "startupReady":  true,
+               "report":  "ui-report.json"
+           },
+    "L5":  {
+               "powerStatusMs":  0,
+               "startupMs":  4674,
+               "coldWindowMs":  204,
+               "qaStatusMs":  1,
+               "idleCpuPct":  0,
+               "windowVisibleMs":  204,
+               "ok":  true,
+               "memoryMB":  1125.8,
+               "coldStartupMs":  4674
+           },
+    "L6":  {
+               "installer":  "2.4.108",
+               "installed":  "2.4.108.0",
+               "shortcutOk":  true,
+               "ok":  true,
+               "versionsMatch":  true,
+               "uninstaller":  true,
+               "portable":  "2.4.108.0",
+               "shortcut":  "D:\\Program Files\\安全卫士\\安全卫士.exe"
+           },
+    "blocking":  [
+                     "L2 脚本契约存在失败"
+                 ],
+    "verdict":  "FAIL"
+}

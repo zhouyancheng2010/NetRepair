@@ -156,14 +156,29 @@ function Invoke-Docker {
 }
 
 function Find-DockerExe {
+  # 本脚本恒定以管理员运行：只接受"普通用户不可写"的位置。
+  # 否则标准用户往 %LOCALAPPDATA%\Docker 放一个 docker.exe 就能劫持管理员执行（路径劫持提权）。
+  $userWritable = @(
+    (Join-Safe $env:LOCALAPPDATA 'Docker'),
+    (Join-Safe $env:LOCALAPPDATA 'Programs')
+  ) | Where-Object { $_ }
+  function Test-UserWritable([string]$p) {
+    $full = [System.IO.Path]::GetFullPath($p)
+    foreach ($u in $userWritable) {
+      $uf = [System.IO.Path]::GetFullPath($u)
+      if ($full.StartsWith($uf, [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return $false
+  }
   $list = New-Object System.Collections.Generic.List[string]
   [void]$list.Add('D:\Program Files\Docker\resources\bin\docker.exe')
   [void]$list.Add((Join-Safe $env:ProgramFiles 'Docker\Docker\resources\bin\docker.exe'))
-  [void]$list.Add((Join-Safe $env:LOCALAPPDATA 'Docker\Docker\resources\bin\docker.exe'))
-  [void]$list.Add((Join-Safe $env:LOCALAPPDATA 'Programs\Docker\Docker\resources\bin\docker.exe'))
   [void]$list.Add((Join-Safe $env:ProgramFiles 'Docker\resources\bin\docker.exe'))
   foreach ($p in $list) {
-    if ($p -and (Test-Path -LiteralPath $p -PathType Leaf)) { return $p }
+    if (-not $p) { continue }
+    if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { continue }
+    if (Test-UserWritable $p) { continue }
+    return [System.IO.Path]::GetFullPath($p)
   }
   foreach ($name in @('docker.exe', 'docker')) {
     $c = Get-Command $name -ErrorAction SilentlyContinue
@@ -171,7 +186,10 @@ function Find-DockerExe {
     $path = [string]$c.Source
     if (-not $path) { $path = [string]$c.Path }
     if (-not $path) { $path = [string]$c.Definition }
-    if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) { return $path }
+    if (-not $path) { continue }
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+    if (Test-UserWritable $path) { continue }
+    return [System.IO.Path]::GetFullPath($path)
   }
   return ''
 }

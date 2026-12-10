@@ -44,7 +44,17 @@ $html = [System.IO.File]::ReadAllText($htmlPath, [System.Text.Encoding]::UTF8)
 $html = [regex]::Replace($html, 'id="verPill">v[0-9.]+', 'id="verPill">v' + $Version)
 $html = [regex]::Replace($html, 'id="aboutVer">[0-9.]+', 'id="aboutVer">' + $Version)
 [System.IO.File]::WriteAllText($htmlPath, $html, (New-Object System.Text.UTF8Encoding($false)))
-Write-Host "  package.json / main.cpp / index.html 已统一"
+
+# 替换后断言：正则不命中时 Replace 会原样返回，必须显式失败（否则会产出"界面旧版本、后端新版本"的包）
+$pkgCheck = Get-Content $pkgPath -Raw -Encoding UTF8
+if ($pkgCheck -notmatch ('"version"\s*:\s*"' + [regex]::Escape($Version) + '"')) { throw "版本号写入 package.json 失败（目标 $Version）" }
+$cppCheck = [System.IO.File]::ReadAllText($cppPath, [System.Text.Encoding]::UTF8)
+if ($cppCheck -notmatch ('\{\\"version\\":\\"' + [regex]::Escape($Version) + '\\"\}')) { throw "版本号写入 core/main.cpp 失败（目标 $Version）" }
+$htmlCheck = [System.IO.File]::ReadAllText($htmlPath, [System.Text.Encoding]::UTF8)
+if ($htmlCheck -notmatch ('id="verPill">v' + [regex]::Escape($Version)) -or $htmlCheck -notmatch ('id="aboutVer">' + [regex]::Escape($Version))) {
+  throw "版本号写入 index.html 失败（verPill / aboutVer 目标 $Version）"
+}
+Write-Host "  package.json / main.cpp / index.html 已统一（已断言命中）"
 
 # ---------- 2. 编译后端 ----------
 Step 2 '编译 C++ 后端'
@@ -164,6 +174,7 @@ Write-Host "  输出目录: $target"
 $exe = Join-Path $target '安全卫士.exe'
 $required = @(
     '安全卫士.exe',
+    '安全卫士托盘.exe',
     'd3dcompiler_47.dll',
     'icudtl.dat',
     'resources\app.asar',
@@ -178,12 +189,19 @@ if ($missing.Count -gt 0) {
     throw "打包产物不完整，缺失: $($missing -join ', ')"
 }
 
+# 托盘 stub 必须是本次编译产物（仓库里提交过旧 exe，曾在 csc 缺失时静默沿用）
+$trayBuilt = Join-Path $target '安全卫士托盘.exe'
+$trayAge = (Get-Date) - (Get-Item $trayBuilt).LastWriteTime
+if ($trayAge.TotalHours -gt 2) {
+    throw "安全卫士托盘.exe 不是本次构建产物（修改于 $((Get-Item $trayBuilt).LastWriteTime)），请确认 csc.exe 可用"
+}
+
 # asar 内必须包含构建信息
 $asarTxt = [System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes((Join-Path $target 'resources\app.asar')))
 if (-not $asarTxt.Contains($build.buildId)) {
     throw "asar 内未找到构建号 $($build.buildId)，构建信息未打进包"
 }
-Write-Host "  产物校验通过（$($required.Count) 个关键文件 + 构建号）"
+Write-Host "  产物校验通过（$($required.Count) 个关键文件 + 构建号 + 托盘时间戳）"
 
 # ---------- 4.2 启动冒烟测试 ----------
 Step 4.2 '启动冒烟测试'
@@ -382,5 +400,5 @@ Write-Host "  程序: $exe"
 Write-Host "  版本: $($build.version)  构建: $($build.built)  ($($build.buildId))"
 Write-Host "  体积: $sizeMB MB（便携版）"
 if (-not $SkipInstaller) { Write-Host "  安装包: $(Join-Path $root ('dist-installer\安全卫士-' + $Version + '-安装包.exe'))" }
-Write-Host "  桌面快捷方式: $(Test-Path 'I:\桌面\安全卫士.lnk')" -NoNewline
+Write-Host "  桌面快捷方式: $(Test-Path (Join-Path ([Environment]::GetFolderPath('Desktop')) '安全卫士.lnk'))" -NoNewline
 Write-Host ''

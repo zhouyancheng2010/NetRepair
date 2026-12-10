@@ -78,6 +78,24 @@ async function lstatOrNull(target) {
   }
 }
 
+/**
+ * 恢复目标是否落在系统/程序目录：清单文件可被同用户改写，
+ * 恢复前必须挡住"把隔离文件写回 SystemRoot / Program Files / ProgramData"这类目标。
+ */
+function isProtectedTarget(target) {
+  const lower = path.resolve(target).toLowerCase();
+  const roots = [
+    process.env.SystemRoot || 'C:\\Windows',
+    process.env.ProgramFiles || 'C:\\Program Files',
+    process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)',
+    process.env.ProgramData || 'C:\\ProgramData',
+  ];
+  return roots.some((root) => {
+    const r = String(root).toLowerCase().replace(/\\+$/, '');
+    return r !== '' && (lower === r || lower.startsWith(r + '\\'));
+  });
+}
+
 async function renameWithRetry(from, to, attempts = 5) {
   let lastError;
   for (let i = 0; i < attempts; i += 1) {
@@ -425,6 +443,14 @@ async function restoreInner(id, options) {
     return { ok: false, restored: '', error: `隔离记录缺少原始路径：${key}` };
   }
   const target = rawTo ? path.resolve(rawTo) : path.resolve(entry.original);
+
+  // 清单可被同用户改写：恢复目标必须是绝对路径，且不能落在系统/程序目录
+  if (!path.isAbsolute(target)) {
+    return { ok: false, restored: '', error: `恢复目标必须是绝对路径：${target}` };
+  }
+  if (isProtectedTarget(target)) {
+    return { ok: false, restored: '', error: `拒绝恢复到系统/程序目录：${target}` };
+  }
 
   if (await lstatOrNull(target)) {
     return { ok: false, restored: '', error: `目标路径已存在，无法恢复：${target}` };

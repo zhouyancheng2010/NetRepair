@@ -1,9 +1,11 @@
 ﻿param([string]$Out = '')
 $ErrorActionPreference = 'Continue'
 $taskName = 'SafeCenter-NetGuard'
-$appData = Join-Path $env:APPDATA 'safe-center'
-if (-not (Test-Path $appData)) { New-Item -ItemType Directory -Path $appData -Force | Out-Null }
-$script = Join-Path $appData 'netguard.ps1'
+# 计划任务以 Highest 运行，脚本必须放在"只有管理员能写"的目录里。
+# 旧实现放 %APPDATA%（当前用户可写）→ 用户态进程改脚本即可拿到管理员权限（UAC 绕过）。
+$base = Join-Path $env:ProgramData 'safe-center'
+if (-not (Test-Path $base)) { New-Item -ItemType Directory -Path $base -Force | Out-Null }
+$script = Join-Path $base 'netguard.ps1'
 
 # 内联写入看护脚本（runPS 会把脚本文本内联执行，不能用 PSScriptRoot 复制）
 $content = @'
@@ -30,6 +32,11 @@ try {
 @{ ok = $true; fixed = $fixed; checked = (Get-Date -Format s) } | ConvertTo-Json
 '@
 $content | Out-File -FilePath $script -Encoding utf8
+
+# 收紧 ACL：SYSTEM + Administrators 完全控制，去掉继承（其它账户无访问）
+try {
+  icacls $base /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+} catch { }
 
 $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $script + '"')
 $t1 = New-ScheduledTaskTrigger -AtLogOn

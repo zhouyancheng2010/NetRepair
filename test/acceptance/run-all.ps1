@@ -1,15 +1,22 @@
 ﻿param(
   [Parameter(Mandatory = $true)][string]$Version,
-  [int]$Port = 9529
+  [int]$Port = 9529,
+  # 被测程序：默认测刚构建出来的 dist（便携版），不再优先测机器上已安装的旧版本
+  [string]$ExePath = ''
 )
 $ErrorActionPreference = 'Continue'
 Remove-Item Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+if (-not $ExePath) {
+  $built = Join-Path $root ("dist\安全卫士-{0}-win32-x64\安全卫士.exe" -f $Version)
+  $ExePath = if (Test-Path $built) { $built } else { 'D:\Program Files\安全卫士\安全卫士.exe' }
+}
 $stamp = Get-Date -Format 'yyyyMMdd-HHmm'
 $outDir = Join-Path $root "docs\test-reports\$stamp"
 New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+Write-Host "被测程序: $ExePath"
 
-$summary = [ordered]@{ version = $Version; time = (Get-Date).ToString('s'); env = @{ os = [Environment]::OSVersion.VersionString; ps = $PSVersionTable.PSVersion.ToString() } }
+$summary = [ordered]@{ version = $Version; exePath = $ExePath; time = (Get-Date).ToString('s'); env = @{ os = [Environment]::OSVersion.VersionString; ps = $PSVersionTable.PSVersion.ToString() } }
 
 function Save($name, $obj) { ($obj | ConvertTo-Json -Depth 8) | Out-File -FilePath (Join-Path $outDir $name) -Encoding utf8 }
 
@@ -40,8 +47,12 @@ foreach ($c in $cases) {
   $ok = $false; $err = ''
   try {
     $j = Get-Content $out -Raw -Encoding UTF8 | ConvertFrom-Json
-    $ok = ($null -ne $j) -and ($j.ok -ne $false)
-    if ($j.error) { $err = [string]$j.error }
+    # 判定：输出必须有内容、不能带 error 字段、不能显式 ok=false。
+    # （旧写法 $j.ok -ne $false 会放过 {"error":"..."}；只认 ok=true 又会误杀没有 ok 字段的状态脚本）
+    $hasError = ($null -ne $j) -and ($null -ne $j.error) -and ([string]$j.error -ne '')
+    $ok = ($null -ne $j) -and (-not $hasError)
+    if ($null -ne $j -and $j.ok -eq $false) { $ok = $false }
+    if ($hasError) { $err = [string]$j.error }
   } catch { $err = 'JSON 解析失败' }
   $l2 += @{ script = $c.name; ok = $ok; ms = $sw.ElapsedMilliseconds; error = $err }
   Remove-Item $out -Force -ErrorAction SilentlyContinue
@@ -52,12 +63,15 @@ Save 'api-report.json' $summary.L2
 # ---------- L3 UI + L5 性能 ----------
 Get-Process -Name 安全卫士 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 2
-$exe = 'D:\Program Files\安全卫士\安全卫士.exe'
+$exe = $ExePath
 if (-not (Test-Path $exe)) { $exe = Join-Path $root ("dist\安全卫士-{0}-win32-x64\安全卫士.exe" -f $Version) }
-$startupLog = Join-Path $env:APPDATA 'safe-center\startup.log'
+# 用临时 user-data-dir 启动：验收里的「快速访问镜像」等操作不会写进用户真实配置
+$accUserData = Join-Path $env:TEMP ("nr-acc-ud-" + $Version)
+Remove-Item $accUserData -Recurse -Force -ErrorAction SilentlyContinue
+$startupLog = Join-Path $accUserData 'startup.log'
 Remove-Item $startupLog -Force -ErrorAction SilentlyContinue
 $swStart = [Diagnostics.Stopwatch]::StartNew()
-$proc = Start-Process -FilePath $exe -ArgumentList "--remote-debugging-port=$Port" -PassThru
+$proc = Start-Process -FilePath $exe -ArgumentList "--remote-debugging-port=$Port","--user-data-dir=`"$accUserData`"" -PassThru
 $ready = $false
 for ($i = 0; $i -lt 24; $i++) {
   Start-Sleep -Milliseconds 250
@@ -85,9 +99,11 @@ if ($ready) {
 $coldWindowMs = $windowMs; $coldStartupMs = $startupMs
 Get-Process -Name 安全卫士 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 2
+# 强杀会留下 Chromium 的单实例锁（Singleton*），不清掉的话热启动实例会直接退出 → 内存/CPU 采不到
+Remove-Item $accUserData -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item $startupLog -Force -ErrorAction SilentlyContinue
 $swWarm = [Diagnostics.Stopwatch]::StartNew()
-$null = Start-Process -FilePath $exe -ArgumentList "--remote-debugging-port=$Port" -PassThru
+$null = Start-Process -FilePath $exe -ArgumentList "--remote-debugging-port=$Port","--user-data-dir=`"$accUserData`"" -PassThru
 $warmReady = $false
 for ($i = 0; $i -lt 24; $i++) { Start-Sleep -Milliseconds 250; try { $null = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/json/list" -UseBasicParsing -TimeoutSec 1; $warmReady = $true; break } catch {} }
 $swWarm.Stop()
@@ -127,8 +143,7 @@ $installer = Join-Path $root ("dist-installer\安全卫士-{0}-安装包.exe" -f
 $installed = 'D:\Program Files\安全卫士\安全卫士.exe'
 $vp = if (Test-Path $portable) { (Get-Item $portable).VersionInfo.ProductVersion } else { '' }
 $vi = if (Test-Path $installer) { (Get-Item $installer).VersionInfo.ProductVersion } else { '' }
-$vn = if (Test-Path $installed) { (Get-Item $installed).VersionInfo.ProductVersion } else { '' }
-$uninst = Test-Path 'D:\Program Files\安全卫士\Uninstall 安全卫士.exe'
+$vn = if (Test-Path $installed) { (Get-Item $installed).VersionInfo.ProductVersion } else { '' }$uninst = Test-Path 'D:\Program Files\安全卫士\Uninstall 安全卫士.exe'
 $ws = New-Object -ComObject WScript.Shell
 $lnk = $ws.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) '安全卫士.lnk'))
 $summary.L6 = @{

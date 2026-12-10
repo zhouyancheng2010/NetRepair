@@ -1,5 +1,5 @@
 ﻿param(
-  [string]$Version = '2.4.86',
+  [string]$Version = '',
   [switch]$SkipPortable
 )
 $ErrorActionPreference = 'Stop'
@@ -7,6 +7,12 @@ $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $repo = 'zhouyancheng2010/NetRepair'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+if (-not $Version) {
+  # 默认跟随当前 package.json，避免忘了传参就发成三周前的旧版本号
+  try { $Version = (Get-Content (Join-Path $root 'app\package.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version } catch { }
+  if (-not $Version) { throw '未指定 -Version，且无法从 app/package.json 读取版本号' }
+}
+Write-Host "发布版本: $Version"
 $cred = "protocol=https`nhost=github.com`n`n" | git credential fill 2>$null
 $token = (($cred | Select-String '^password=').Line -replace '^password=', '')
 if (-not $token) { throw '未取到 GitHub token' }
@@ -116,10 +122,12 @@ function Publish-ReleaseAsset {
   }
 
   $localSize = [long](Get-Item -LiteralPath $FilePath).Length
-  Remove-ExistingReleaseAsset -ReleaseId $ReleaseId -AssetName $AssetName
+  # 原子上传：先传临时名 → 校验大小 → 改名成正式名 → 再删同名旧附件。
+  # 旧实现"先删后传"，上传失败会把线上附件直接弄丢。
+  $tempName = '{0}.part-{1}' -f $AssetName, ([guid]::NewGuid().ToString('N').Substring(0, 8))
 
   $uploadUrl = "https://uploads.github.com/repos/$repo/releases/$ReleaseId/assets"
-  $assetUrl = '{0}?name={1}' -f $uploadUrl, [uri]::EscapeDataString($AssetName)
+  $assetUrl = '{0}?name={1}' -f $uploadUrl, [uri]::EscapeDataString($tempName)
   $tmpJson = Join-Path $env:TEMP ('nr-upload-' + [guid]::NewGuid().ToString('N') + '.json')
 
   Write-Host ("上传 {0}（{1:N1} MB）..." -f $AssetName, ($localSize / 1MB))
@@ -157,7 +165,7 @@ function Publish-ReleaseAsset {
   }
 
   $ok = $false
-  if ($curlExit -eq 0 -and $null -ne $resp -and $resp.name -eq $AssetName) { $ok = $true }
+  if ($curlExit -eq 0 -and $null -ne $resp -and $resp.name -eq $tempName) { $ok = $true }
 
   if (-not $ok) {
     Write-Host ("  上传失败：{0}（curl 退出码 {1}）" -f $AssetName, $curlExit) -ForegroundColor Red
@@ -168,6 +176,10 @@ function Publish-ReleaseAsset {
       if ($preview.Length -gt 300) { $preview = $preview.Substring(0, 300) }
       Write-Host ("  响应：{0}" -f $preview) -ForegroundColor Red
     }
+    # 清掉可能残留的临时附件，避免线上出现 *.part-* 垃圾
+    if ($null -ne $resp -and $resp.id) {
+      try { Invoke-RestMethod -Uri ("https://api.github.com/repos/{0}/releases/assets/{1}" -f $repo, $resp.id) -Headers $apiHeaders -Method Delete -TimeoutSec 60 | Out-Null } catch {}
+    }
     Add-UploadProblem ("{0}：上传失败" -f $AssetName)
     Remove-Item -LiteralPath $tmpJson -Force -ErrorAction SilentlyContinue
     return $false
@@ -175,31 +187,63 @@ function Publish-ReleaseAsset {
 
   Write-Host ("  上传完成 {0}s -> {1}" -f [int]$sw.Elapsed.TotalSeconds, $resp.browser_download_url)
   Remove-Item -LiteralPath $tmpJson -Force -ErrorAction SilentlyContinue
-  return (Test-ReleaseAssetSize -ReleaseId $ReleaseId -AssetName $AssetName -ExpectedSize $localSize -UploadResponse $resp)
+
+  # 大小校验通过后再改名；不通过则直接删掉临时附件，线上旧附件保持不动
+  if (-not (Test-ReleaseAssetSize -ReleaseId $ReleaseId -AssetName $tempName -ExpectedSize $localSize -UploadResponse $resp)) {
+    try { Invoke-RestMethod -Uri ("https://api.github.com/repos/{0}/releases/assets/{1}" -f $repo, $resp.id) -Headers $apiHeaders -Method Delete -TimeoutSec 60 | Out-Null } catch {}
+    return $false
+  }
+
+  try {
+    $body = @{ name = $AssetName } | ConvertTo-Json
+    Invoke-RestMethod -Uri ("https://api.github.com/repos/{0}/releases/assets/{1}" -f $repo, $resp.id) -Headers $apiHeaders -Method Patch -Body $body -ContentType 'application/json' -TimeoutSec 60 | Out-Null
+    Write-Host ("  已改名为正式附件：{0}" -f $AssetName)
+  } catch {
+    Write-Host ("  警告：改名失败（临时附件仍在）：{0}" -f $_.Exception.Message) -ForegroundColor Yellow
+    Add-UploadProblem ("{0}：改名失败" -f $AssetName)
+    return $false
+  }
+
+  # 新附件已就位，删除同名旧附件
+  Remove-ExistingReleaseAsset -ReleaseId $ReleaseId -AssetName $AssetName
+  return $true
 }
 
 $tag = "v$Version"
 $body = @"
 安全卫士 v$Version
 
-- 打包同时产出 NSIS exe、MSI、便携包
-- 快速访问支持导入恢复、每天自动备份、自定义镜像目录
-- 开机自启改由 6KB 原生托盘 stub 承担
-- 状态接口 1-2ms、页面切换 4-13ms、窗口 100ms 级可见
+- 系统服务 / 进程 / 大文件三个长列表统一表头排序（升序 → 降序 → 取消）、搜索框筛选、底部分页与键盘操作（Tab 到表头 + Enter）
+- 大文件勾选改为按路径维护：排序、翻页、筛选后仍是同一批文件；筛选态下「取消全选」会清空全部选择，不会漏删看不见的项
+- 任务中心接入真实长任务：网络检测 / 修复 / 垃圾扫描与清理 / 端口扫描 / 大文件扫描 / 用户、共享、凭据、快照的导入导出 / Docker 回收
+- 任务可取消（杀子进程）；提权执行中的任务不再提供「取消」，避免界面显示已取消而后台仍在执行
+- 失败任务在面板显示错误码与说明；终态任务只保留最近 20 条，可一键清空
+- 旧版表格渲染保留回滚开关：启动参数加 ?legacy-table=1（开发排查用）
 
 安装（附件为英文名，内容即中文安装包）：
 - 普通用户：SafeCenter-$Version-Setup.exe
 - 域/批量分发：SafeCenter-$Version-Setup.msi（msiexec /i ... /qn）
+- 免安装：SafeCenter-$Version-Portable.zip
+
+三个附件均附 .sha256 校验文件（格式：<hash>  <文件名>）。
 "@
 
-# 0) 自动打 tag 并推送
-try {
-  git tag -f $tag 2>$null | Out-Null
-  if ($LASTEXITCODE -ne 0) { throw "git tag 退出码 $LASTEXITCODE" }
-  git -c http.proxy= -c https.proxy= push -f origin $tag 2>$null | Out-Null
-  if ($LASTEXITCODE -ne 0) { throw "git push 退出码 $LASTEXITCODE" }
-  Write-Host "tag 已推送: $tag"
-} catch { Write-Host "tag 推送失败（可手动重试）: $($_.Exception.Message)" -ForegroundColor Yellow }
+# 0) 打 tag 并推送：tag 必须指向当前 HEAD，且不能强推（旧实现 git tag -f + push -f，失败还继续发 Release）
+$head = (git rev-parse HEAD 2>$null | Out-String).Trim()
+if (-not $head) { throw '无法读取当前 HEAD（不在 git 仓库里？）' }
+$existingTag = (git rev-parse -q --verify ("refs/tags/" + $tag) 2>$null | Out-String).Trim()
+if ($existingTag) {
+  if ($existingTag -ne $head) {
+    throw "tag $tag 已存在且指向 $existingTag（当前 HEAD $head）；请先处理旧 tag，或换个版本号"
+  }
+  Write-Host "tag $tag 已存在且指向当前 HEAD，跳过创建"
+} else {
+  git tag $tag 2>$null | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "git tag 失败（退出码 $LASTEXITCODE）" }
+}
+git -c http.proxy= -c https.proxy= push origin $tag 2>$null | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "git push tag 失败（退出码 $LASTEXITCODE）" }
+Write-Host "tag 已推送: $tag -> $head"
 
 # 1) 创建或复用 release（仅元数据，仍用 REST；附件上传全部走 curl.exe）
 $existing = $null

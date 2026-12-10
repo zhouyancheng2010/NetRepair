@@ -88,6 +88,20 @@ static std::string WinErrText(DWORD err = GetLastError()) {
     return out.empty() ? ("错误码 " + std::to_string(err)) : out;
 }
 
+// 拼进 cmd.exe 命令行前先清洗：适配器名 / INF 名本来不该包含这些字符，
+// 去掉它们可以避免 "&  |  <  >  ^  %  \" 以及换行改变命令解析（命令注入）。
+static std::wstring ShellSafe(const std::wstring& s) {
+    std::wstring out;
+    for (wchar_t c : s) {
+        if (c == L'"' || c == L'&' || c == L'|' || c == L'<' || c == L'>' ||
+            c == L'^' || c == L'%' || c == L'\r' || c == L'\n' || c == L'\t') {
+            continue;
+        }
+        out.push_back(c);
+    }
+    return out;
+}
+
 // 静默执行命令并捕获输出
 static std::string RunCmd(const std::wstring& command, DWORD* exitCode = nullptr) {
     SECURITY_ATTRIBUTES sa{ sizeof(sa), nullptr, TRUE };
@@ -577,7 +591,7 @@ static bool FixAdapter(std::string& msg) {
     std::wstring wn = ToWide(name);
 
     // 安全策略：绝不禁用网卡（历史版本先禁用后启用，进程中断会导致断网）
-    RunCmd(L"netsh interface set interface name=\"" + wn + L"\" admin=enabled >nul 2>&1");
+    RunCmd(L"netsh interface set interface name=\"" + ShellSafe(wn) + L"\" admin=enabled >nul 2>&1");
     RunCmd(L"ipconfig /flushdns >nul 2>&1");
     RunCmd(L"ipconfig /release >nul 2>&1");
     Sleep(400);
@@ -922,7 +936,8 @@ static std::vector<ProfileInfo> EnumProfiles() {
     return out;
 }
 
-// 可作为“闲置配置”清理的候选：位于 C:\Users 下、非当前用户、未加载、非 Public/Default
+// 可作为“闲置配置”清理的候选：位于 C:\Users 下、非当前用户、未加载、非 Public/Default，
+// 且 NTUSER.DAT 超过 30 天没更新。旧实现只看“未加载”，会把刚注销的同事也算闲置 → 直接删掉别人的文档。
 static std::vector<ProfileInfo> IdleProfiles() {
     std::vector<ProfileInfo> out;
     std::wstring current = ExpandEnvW(L"%USERPROFILE%");
@@ -941,6 +956,13 @@ static std::vector<ProfileInfo> IdleProfiles() {
             base == L"all users" || base.rfind(L"defaultuser", 0) == 0) continue;
 
         if (GetFileAttributesW(p.path.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+
+        // 闲置判定：NTUSER.DAT 最后写入超过 30 天；读不到就跳过（宁可不清）
+        WIN32_FILE_ATTRIBUTE_DATA dat{};
+        std::wstring hive = p.path + L"\\NTUSER.DAT";
+        if (!GetFileAttributesExW(hive.c_str(), GetFileExInfoStandard, &dat)) continue;
+        if (!IsOlderThanDays(dat.ftLastWriteTime, 30)) continue;
+
         out.push_back(p);
     }
     return out;
@@ -1174,12 +1196,12 @@ static std::vector<CleanItem> BuildCleanItems() {
     add("windows-old", "旧的 Windows 安装", "升级前的系统备份，删除后无法回滚系统", "careful",
         { L"C:\\Windows.old" });
 
-    // 闲置用户配置文件（昨天清理的大头之一）
+    // 闲置用户配置文件（需要 NTUSER.DAT 超过 30 天没更新才算闲置）
     {
         CleanItem it;
         it.id = "user-profiles";
         it.name = "闲置用户配置文件";
-        it.note = "未登录账户的整个配置目录；删除后该账户下次登录会重建（桌面/文档丢失）";
+        it.note = "30 天未登录账户的整个配置目录；删除后该账户下次登录会重建（桌面/文档丢失）";
         it.safety = "careful";
         it.action = "userprofiles";
         v.push_back(it);
@@ -1336,7 +1358,7 @@ static bool CleanOne(CleanItem& it, std::string& msg) {
             if (plan.oldInfs.empty()) { msg = "没有可删除的旧驱动"; return true; }
             int ok = 0;
             for (auto& inf : plan.oldInfs) {
-                std::wstring cmd = L"pnputil /delete-driver " + ToWide(inf) + L" >nul 2>&1";
+                std::wstring cmd = L"pnputil /delete-driver " + ShellSafe(ToWide(inf)) + L" >nul 2>&1";
                 DWORD ec = 0;
                 RunCmd(cmd, &ec);
                 if (ec == 0) ok++;
@@ -4616,7 +4638,7 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     if (!args.empty() && args[0] == "--version") {
-        std::cout << "{\"version\":\"2.4.107\"}" << std::endl;
+        std::cout << "{\"version\":\"2.4.108\"}" << std::endl;
         WSACleanup();
         return 0;
     }
