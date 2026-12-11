@@ -68,33 +68,96 @@ public static class CredApi {
 }
 '@
 
+function New-CredKeyPair([string]$pass, [byte[]]$salt, [int]$iter) {
+  # PBKDF2-HMAC-SHA256 派生 64 字节：前 32 字节做 AES 密钥，后 32 字节做 HMAC 密钥
+  $kdf = [System.Security.Cryptography.Rfc2898DeriveBytes]::new($pass, $salt, $iter, [System.Security.Cryptography.HashAlgorithmName]::SHA256)
+  $raw = $kdf.GetBytes(64)
+  $enc = New-Object byte[] 32
+  $mac = New-Object byte[] 32
+  [Array]::Copy($raw, 0, $enc, 0, 32)
+  [Array]::Copy($raw, 32, $mac, 0, 32)
+  return @{ Enc = $enc; Mac = $mac }
+}
+
+function Test-SameBytes([byte[]]$a, [byte[]]$b) {
+  if ($null -eq $a -or $null -eq $b -or $a.Length -ne $b.Length) { return $false }
+  $diff = 0
+  for ($i = 0; $i -lt $a.Length; $i++) { $diff = $diff -bor ($a[$i] -bxor $b[$i]) }
+  return ($diff -eq 0)
+}
+
 function Decrypt-Payload([string]$json, [string]$pass) {
   $w = $json | ConvertFrom-Json
-  if (-not $w.enc) { return $w }
-  $salt = [Convert]::FromBase64String($w.salt)
-  $iv = [Convert]::FromBase64String($w.iv)
-  $data = [Convert]::FromBase64String($w.data)
-  $kdf = New-Object System.Security.Cryptography.Rfc2898DeriveBytes($pass, $salt, 100000)
-  $aes = [System.Security.Cryptography.Aes]::Create()
-  $aes.Key = $kdf.GetBytes(32)
-  $aes.IV = $iv
-  $dec = $aes.CreateDecryptor()
-  $plain = $dec.TransformFinalBlock($data, 0, $data.Length)
-  return ([System.Text.Encoding]::UTF8.GetString($plain) | ConvertFrom-Json)
+
+  # v2：PBKDF2-SHA256(200k) + AES-256-CBC + HMAC-SHA256（先验 MAC 再解密）
+  if ($w.version -eq 2) {
+    if (-not $pass) { throw 'WRONG_PASSPHRASE' }
+    $salt = [Convert]::FromBase64String([string]$w.kdf.salt)
+    $iter = [int]$w.kdf.iter
+    $keys = New-CredKeyPair $pass $salt $iter
+    $iv = [Convert]::FromBase64String([string]$w.iv)
+    $ct = [Convert]::FromBase64String([string]$w.data)
+    $tag = [Convert]::FromBase64String([string]$w.tag)
+    $hmac = [System.Security.Cryptography.HMACSHA256]::new($keys.Mac)
+    $combined = New-Object byte[] ($iv.Length + $ct.Length)
+    [Array]::Copy($iv, 0, $combined, 0, $iv.Length)
+    [Array]::Copy($ct, 0, $combined, $iv.Length, $ct.Length)
+    $calc = $hmac.ComputeHash($combined)
+    if (-not (Test-SameBytes $calc $tag)) { throw 'WRONG_PASSPHRASE_OR_TAMPERED' }
+    $aes = [System.Security.Cryptography.Aes]::Create()
+    $aes.Key = $keys.Enc
+    $aes.IV = $iv
+    $dec = $aes.CreateDecryptor()
+    $plain = $dec.TransformFinalBlock($ct, 0, $ct.Length)
+    return ([System.Text.Encoding]::UTF8.GetString($plain) | ConvertFrom-Json)
+  }
+
+  # v1（旧格式）：PBKDF2-SHA1(100k) + AES-256-CBC，无 MAC —— 只读兼容，导入后建议重新导出
+  if ($w.enc) {
+    if (-not $pass) { throw 'WRONG_PASSPHRASE' }
+    $salt = [Convert]::FromBase64String($w.salt)
+    $iv = [Convert]::FromBase64String($w.iv)
+    $data = [Convert]::FromBase64String($w.data)
+    $kdf = [System.Security.Cryptography.Rfc2898DeriveBytes]::new($pass, $salt, 100000)
+    $aes = [System.Security.Cryptography.Aes]::Create()
+    $aes.Key = $kdf.GetBytes(32)
+    $aes.IV = $iv
+    $dec = $aes.CreateDecryptor()
+    try {
+      $plain = $dec.TransformFinalBlock($data, 0, $data.Length)
+      return ([System.Text.Encoding]::UTF8.GetString($plain) | ConvertFrom-Json)
+    } catch {
+      throw 'WRONG_PASSPHRASE'
+    }
+  }
+
+  throw 'UNSUPPORTED_FORMAT'
 }
 
 function Encrypt-Payload([string]$json, [string]$pass) {
+  if ([string]::IsNullOrWhiteSpace($pass) -or $pass.Length -lt 12) { throw 'PASSPHRASE_TOO_WEAK' }
   $salt = New-Object byte[] 16
-  $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-  $rng.GetBytes($salt)
-  $kdf = New-Object System.Security.Cryptography.Rfc2898DeriveBytes($pass, $salt, 100000)
+  [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($salt)
+  $iter = 200000
+  $keys = New-CredKeyPair $pass $salt $iter
   $aes = [System.Security.Cryptography.Aes]::Create()
-  $aes.Key = $kdf.GetBytes(32)
+  $aes.Key = $keys.Enc
   $aes.GenerateIV()
-  $enc = $aes.CreateEncryptor()
   $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
-  $ct = $enc.TransformFinalBlock($bytes, 0, $bytes.Length)
-  return [ordered]@{ enc = $true; salt = [Convert]::ToBase64String($salt); iv = [Convert]::ToBase64String($aes.IV); data = [Convert]::ToBase64String($ct) }
+  $ct = $aes.CreateEncryptor().TransformFinalBlock($bytes, 0, $bytes.Length)
+  $combined = New-Object byte[] ($aes.IV.Length + $ct.Length)
+  [Array]::Copy($aes.IV, 0, $combined, 0, $aes.IV.Length)
+  [Array]::Copy($ct, 0, $combined, $aes.IV.Length, $ct.Length)
+  $hmac = [System.Security.Cryptography.HMACSHA256]::new($keys.Mac)
+  $tag = $hmac.ComputeHash($combined)
+  return [ordered]@{
+    version = 2
+    kdf     = [ordered]@{ alg = 'PBKDF2-SHA256'; iter = $iter; salt = [Convert]::ToBase64String($salt) }
+    cipher  = 'AES-256-CBC+HMAC-SHA256'
+    iv      = [Convert]::ToBase64String($aes.IV)
+    tag     = [Convert]::ToBase64String($tag)
+    data    = [Convert]::ToBase64String($ct)
+  }
 }
 
 function Get-AllCredentials([switch]$WithSecret) {
@@ -128,20 +191,36 @@ function Get-AllCredentials([switch]$WithSecret) {
 
 try {
   switch ($Mode) {
+    'verify' {
+      # 只解不开写：用于校验导出文件的口令/完整性（也给验收脚本用）
+      $raw = Get-Content -LiteralPath $In -Raw -Encoding UTF8
+      $d = Decrypt-Payload $raw $Passphrase
+      [ordered]@{
+        ok = $true
+        version = [int]$d.version
+        legacyFormat = ([int]$d.version -ne 2)
+        count = @($d.items).Count
+        computer = [string]$d.computer
+        exportedAt = [string]$d.exportedAt
+      } | ConvertTo-Json -Compress | Out-File -FilePath $Out -Encoding utf8
+    }
     'status' {
       $list = Get-AllCredentials
       [ordered]@{ computer = $env:COMPUTERNAME; items = @($list) } | ConvertTo-Json -Depth 5 -Compress | Out-File -FilePath $Out -Encoding utf8
     }
     'export' {
-      $payload = [ordered]@{ version = 1; exportedAt = (Get-Date).ToString('o'); computer = $env:COMPUTERNAME; items = @(Get-AllCredentials -WithSecret) }
+      # 强制口令：凭据是敏感数据，不再支持无口令明文导出
+      if ([string]::IsNullOrWhiteSpace($Passphrase) -or $Passphrase.Length -lt 12) { throw 'PASSPHRASE_TOO_WEAK' }
+      $payload = [ordered]@{ version = 2; exportedAt = (Get-Date).ToString('o'); computer = $env:COMPUTERNAME; items = @(Get-AllCredentials -WithSecret) }
       $json = $payload | ConvertTo-Json -Depth 6 -Compress
-      $outObj = if ($Passphrase) { Encrypt-Payload $json $Passphrase } else { $payload }
-      $outObj | ConvertTo-Json -Depth 6 -Compress | Out-File -FilePath $Out -Encoding utf8
+      $enc = Encrypt-Payload $json $Passphrase
+      $enc | ConvertTo-Json -Depth 6 -Compress | Out-File -FilePath $Out -Encoding utf8
     }
     'import' {
       $raw = Get-Content -LiteralPath $In -Raw -Encoding UTF8
       $d = Decrypt-Payload $raw $Passphrase
-      $res = [ordered]@{ ok = $true; written = @(); failed = @() }
+      $legacy = ($d.version -ne 2)
+      $res = [ordered]@{ ok = $true; written = @(); failed = @(); legacyFormat = $legacy }
       foreach ($it in @($d.items)) {
         if (-not $it.target) { continue }
         $blob = [Convert]::FromBase64String([string]$it.secret)

@@ -1,0 +1,26 @@
+feat(安全收尾): 凭据导出加密 v2 + 安全状态页三态（v2.4.111）
+
+R-01 凭据导出加密（app/ps/cred.ps1）
+- v2 容器：PBKDF2-HMAC-SHA256 20 万次（salt 16B）派生 64 字节，前 32 作 AES-256-CBC 密钥、
+  后 32 作 HMAC-SHA256 密钥；先验 MAC 再解密（Encrypt-then-MAC），篡改立即失败
+- 强制口令：少于 12 位直接 PASSPHRASE_TOO_WEAK；**不再支持无口令明文导出**
+- 兼容 v1（PBKDF2-SHA1/100k + CBC 无 MAC）：可读，导入结果带 legacyFormat 提示重新导出
+- 新增 verify 模式（只解不写），供验收脚本与排障使用
+- 渲染层：口令两次确认、长度校验、错误码中文化（口令错误/被篡改/格式不认识）
+
+R-03 安全状态页不再误报（app/ps/smb-status.ps1 + renderer.js）
+- 每个可选查询单独 try/catch：失败置 $null（未知），不再用 0/false 冒充结果
+- SMB1/Guest/445/防火墙规则/网络位置全部三态；缺 SMB1 注册表项不再默认"已启用"
+- 防火墙规则"不存在"用 -ErrorAction Ignore 视为空数组，不算查询失败
+- 诊断列表新增"未知"样式（灰色空心点 + 未知标签），不计入需处理；卡片显示「SMB1 未知」
+- 输出新增 warnings 数组，便于日志定位
+
+测试
+- test/cred-crypto.test.js：真实调用 PowerShell 覆盖 弱口令拒绝 / v2 往返 / 篡改检测 / v1 兼容
+- 单测总数 297
+
+验收（2.4.111 安装包真机）
+- L1–L6 PASS（窗口 130ms、启动 2295ms、内存 1146MB、空闲 CPU 0%）
+- A9/A4 18/18；大文件与清理页 11/11
+- 安全页实测显示「SMB1 未知」，不再误报为已禁用/已启用
+- 5 个产物签名 Valid（自签名证书）

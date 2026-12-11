@@ -24,6 +24,20 @@ Get-AuthenticodeSignature 'D:\Program Files\安全卫士\安全卫士.exe' | For
 
 **边界**：自签名不是全球可信，未导入证书的机器仍会提示「未知发布者 / SmartScreen」；要彻底消除提示需要 CA 签发的 OV/EV 代码签名证书（换证书只改 `-SignSubject` 与 `app/signing.json` 的指纹）。私钥不可导出，只存在于构建机。详见 [tools/signing/README.md](tools/signing/README.md)。
 
+## v2.4.111 新增 / 修复
+
+- **凭据导出加密升级（v2）**：PBKDF2-HMAC-SHA256（20 万次）+ AES-256-CBC + HMAC-SHA256（先验 MAC 再解密）；口令强制 ≥12 位、两次确认；**不再支持无口令明文导出**。旧 v1 备份仍可导入（导入后提示重新导出）。
+- **安全状态页不再误报**：`smb-status` 每个可选查询单独 try/catch，失败时字段为 `null`（显示「未知」而不是「不安全」）；SMB1、Guest、445 监听、防火墙规则都改成三态；缺注册表项时不再默认「SMB1 已启用」。
+- 诊断列表对「未知」项用灰色空心点 + 「未知」标签，不计入「需处理」。
+- 新增凭据加密端到端测试（真实调用 PowerShell：弱口令拒绝 / v2 往返 / 篡改检测 / v1 兼容）。
+- 验收：297 项单测；L1–L6、A9/A4、大文件与清理页真机用例全过。
+
+## v2.4.110 新增 / 修复
+
+- **代码签名**：项目自签名证书（`CN=安全卫士 (SafeCenter)`，EKU=Code Signing，RSA3072/SHA256，3 年），构建时自动签主程序、托盘、后端、安装包与 MSI；`tools/signing/install-cert.ps1` 在目标机建立信任。详见 [签名说明](tools/signing/README.md)。
+- 升级链新增 Authenticode 校验（`app/update-signature.js` + `signing.json`，默认告警、可切 fail-closed）。
+- 修：大文件/垃圾扫描流式超时 180s→300s；验收就绪探测改 TCP（原先 `Invoke-WebRequest` 走代理，把 2.3s 启动误测成 10s）。
+
 ## v2.4.109 新增 / 修复
 - **大文件页：风险标签 + 一句话后果**。每个文件显示「可清理 / 谨慎 / 保留」+ 类型（更新缓存、虚拟磁盘、系统日志、旧安装包…）+「删了会怎样」；保留项（System32、WinRE、程序本体、事件日志）直接禁用勾选；顶部按档位筛选，全选只选「可清理」；删除确认按档位分组，谨慎项二次确认。
 - **垃圾清理页：同样的安全提示**。每项加档位徽章与「删了会怎样」，顶部汇总显示「其中谨慎 N 项」；回收站、系统事件日志、休眠文件、WinSxS、还原点、闲置用户配置都标为谨慎并写清不可逆后果。

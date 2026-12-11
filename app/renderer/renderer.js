@@ -2841,15 +2841,19 @@ function renderShareAll() {
   $('smbSvc').style.color = svc.status === 'Running' ? '#0d8a5f' : '#c0392f';
   $('smbSvcSub').textContent = 'LanmanServer · ' + ((s.services || []).map(x => x.name + '=' + x.status).join(' / ') || '—');
 
+  // 三态：null = 查询失败/未知（不能显示成"关"或"未监听"）
+  const tri = (v, t, f, u) => (v === null || v === undefined ? (u || '未知') : (v ? t : f));
   const fw = (s.blockRules || []);
-  $('smbFw').textContent = (s.port445 > 0 ? '445 监听' : '445 未监听');
-  $('smbFw').style.color = s.port445 > 0 ? '#0d8a5f' : '#c0392f';
-  $('smbFwSub').textContent = fw.length
-    ? '存在阻断规则：' + fw.map(r => r.profile).join(',')
-    : '无自定义阻断 · SMB-In 放行 ' + ((s.allowRules || []).filter(r => r.enabled).length) + ' 条';
+  $('smbFw').textContent = (s.port445 === null || s.port445 === undefined) ? '445 未知' : (s.port445 > 0 ? '445 监听' : '445 未监听');
+  $('smbFw').style.color = (s.port445 === null || s.port445 === undefined) ? '#b26a00' : (s.port445 > 0 ? '#0d8a5f' : '#c0392f');
+  $('smbFwSub').textContent = (s.blockRules === null || s.blockRules === undefined)
+    ? '防火墙规则查询失败（未知）'
+    : (fw.length
+      ? '存在阻断规则：' + fw.map(r => r.profile).join(',')
+      : '无自定义阻断 · SMB-In 放行 ' + ((s.allowRules || []).filter(r => r.enabled).length) + ' 条');
 
-  $('smbProto').textContent = 'SMB1 ' + (s.server && s.server.smb1 ? '开' : '关') + ' · SMB2+ ' + (s.server && s.server.smb2 ? '开' : '关');
-  $('smbProtoSub').textContent = '签名 ' + (s.server && s.server.signing ? '必需' : '可选') + ' · 加密 ' + (s.server && s.server.encrypt ? '开' : '关');
+  $('smbProto').textContent = 'SMB1 ' + tri(s.server && s.server.smb1, '开', '关') + ' · SMB2+ ' + tri(s.server && s.server.smb2, '开', '关');
+  $('smbProtoSub').textContent = '签名 ' + tri(s.server && s.server.signing, '必需', '可选') + ' · 加密 ' + tri(s.server && s.server.encrypt, '开', '关');
 
   const nets = (s.networks || []).map(n => n.name + '=' + (n.category === 'Private' ? '专用' : n.category === 'Public' ? '公用' : n.category));
   $('smbNet').textContent = (s.networks && s.networks[0] ? (s.networks[0].category === 'Private' ? '专用网络' : s.networks[0].category) : '—');
@@ -2995,13 +2999,16 @@ function renderDiag(s) {
   const checks = [];
   const svc = (s.services || []).find(x => x.name === 'LanmanServer') || {};
   checks.push({ name: '文件共享服务', ok: svc.status === 'Running', note: svc.status === 'Running' ? 'LanmanServer 运行中' : 'LanmanServer 未运行', fix: svc.status !== 'Running' ? 'service-start' : '' });
-  checks.push({ name: '445 端口监听', ok: s.port445 > 0, note: s.port445 > 0 ? '监听正常' : '没有监听，客户端会连不上', fix: '' });
+  // 未知（null）的检查项单独标注，不再当成"通过"或"失败"
+  const unknownNote = '查询失败，无法判断（不影响使用；可点「重新检测」）';
+  checks.push({ name: '445 端口监听', ok: s.port445 === null || s.port445 === undefined ? null : s.port445 > 0, note: s.port445 === null || s.port445 === undefined ? unknownNote : (s.port445 > 0 ? '监听正常' : '没有监听，客户端会连不上'), fix: '' });
   const block = (s.blockRules || []);
-  checks.push({ name: '自定义 445 阻断', ok: block.length === 0, note: block.length ? '存在阻断规则（' + block.map(b => b.profile).join(',') + '），会影响共享' : '无自定义阻断', fix: block.length ? 'fix-common' : '' });
+  checks.push({ name: '自定义 445 阻断', ok: s.blockRules === null || s.blockRules === undefined ? null : block.length === 0, note: s.blockRules === null || s.blockRules === undefined ? unknownNote : (block.length ? '存在阻断规则（' + block.map(b => b.profile).join(',') + '），会影响共享' : '无自定义阻断'), fix: block.length ? 'fix-common' : '' });
   const allow = (s.allowRules || []).filter(r => r.enabled && /Private|Any/.test(r.profile));
-  checks.push({ name: '防火墙放行 SMB', ok: allow.length > 0, note: allow.length ? '专用/所有网络已放行' : 'SMB-In 规则未启用', fix: allow.length ? '' : 'fix-common' });
-  checks.push({ name: 'Guest 账户', ok: !s.guestEnabled, note: s.guestEnabled ? '已启用（不安全，且共享访问通常仍被拒）' : '已禁用（正确）', fix: '' });
-  checks.push({ name: 'SMBv1 协议', ok: !(s.server && s.server.smb1), note: s.server && s.server.smb1 ? '已启用：兼容老系统，但勒索风险高' : '已禁用', fix: '' });
+  checks.push({ name: '防火墙放行 SMB', ok: s.allowRules === null || s.allowRules === undefined ? null : allow.length > 0, note: s.allowRules === null || s.allowRules === undefined ? unknownNote : (allow.length ? '专用/所有网络已放行' : 'SMB-In 规则未启用'), fix: allow.length ? '' : 'fix-common' });
+  checks.push({ name: 'Guest 账户', ok: s.guestEnabled === null || s.guestEnabled === undefined ? null : !s.guestEnabled, note: s.guestEnabled === null || s.guestEnabled === undefined ? unknownNote : (s.guestEnabled ? '已启用（不安全，且共享访问通常仍被拒）' : '已禁用（正确）'), fix: '' });
+  const smb1 = s.server ? s.server.smb1 : null;
+  checks.push({ name: 'SMBv1 协议', ok: smb1 === null || smb1 === undefined ? null : !smb1, note: smb1 === null || smb1 === undefined ? '注册表里没有 SMB1 配置项（未知，通常表示系统默认）' : (smb1 ? '已启用：兼容老系统，但勒索风险高' : '已禁用'), fix: '' });
   const hidden = (s.shares || []).filter(x => x.hidden && !/\$$/.test('') );
   checks.push({ name: '隐藏共享访问路径', ok: true, note: (s.shares || []).filter(x => x.hidden).map(x => sharePath(x.name)).join('  ') || '无', fix: '' });
   const nets = (s.networks || []);
@@ -3014,9 +3021,13 @@ function renderDiag(s) {
     row.className = 'sys-row diag';
     const n = document.createElement('div'); n.className = 'cell'; n.textContent = c.name;
     const st = document.createElement('div'); st.className = 'cell';
+    const unknown = (c.ok === null || c.ok === undefined);
     const dot = document.createElement('span');
-    dot.className = 'sec-dot ' + (c.ok ? 'on' : 'warn');
-    const txt = document.createElement('span'); txt.textContent = c.ok ? '正常' : '需处理'; txt.style.marginLeft = '6px';
+    dot.className = 'sec-dot ' + (unknown ? 'unknown' : (c.ok ? 'on' : 'warn'));
+    const txt = document.createElement('span');
+    txt.textContent = unknown ? '未知' : (c.ok ? '正常' : '需处理');
+    txt.style.marginLeft = '6px';
+    if (unknown) txt.style.color = '#b26a00';
     st.append(dot, txt);
     const note = document.createElement('div'); note.className = 'cell';
     note.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:11.5px;color:#5b6b80';
@@ -3285,12 +3296,26 @@ async function deleteCred(c) {
   loadCreds();
 }
 
+// v2 导出用口令加密（PBKDF2-SHA256 + AES-256-CBC + HMAC），口令至少 12 位
+const CRED_PW_MIN = 12;
+function credPwError(code) {
+  if (code === 'PASSPHRASE_TOO_WEAK') return `口令至少 ${CRED_PW_MIN} 位（建议用一句话，如“三只猫爱吃鱼2026”）`;
+  if (code === 'WRONG_PASSPHRASE_OR_TAMPERED') return '口令错误，或文件被改动过（已拒绝）';
+  if (code === 'WRONG_PASSPHRASE') return '口令错误';
+  if (code === 'UNSUPPORTED_FORMAT') return '不认识的文件格式（不是本工具的凭据备份？）';
+  return code || '未知错误';
+}
+
 async function exportCreds() {
-  const pw = window.prompt('给导出文件设置一个口令（用于加密，务必记住）', '');
+  const pw = window.prompt(`给导出文件设置一个口令（至少 ${CRED_PW_MIN} 位，务必记住；忘记无法恢复）`, '');
   if (!pw) return;
+  if (pw.length < CRED_PW_MIN) { toast(`口令太短：至少 ${CRED_PW_MIN} 位`, 'err'); return; }
+  const again = window.prompt('再输一次口令确认', '');
+  if (again !== pw) { toast('两次输入的口令不一致', 'err'); return; }
   const r = await window.api.credExport({ passphrase: pw });
   if (!r || r.cancelled) return;
-  toast(r.ok ? '已加密导出凭据' : '导出失败：' + (r.msg || ''), r.ok ? 'ok' : 'err');
+  if (r.ok) toast('已加密导出凭据（PBKDF2-SHA256 + AES-256 + HMAC）', 'ok');
+  else toast('导出失败：' + credPwError(r.error || r.msg), 'err');
 }
 
 async function importCreds() {
@@ -3298,8 +3323,9 @@ async function importCreds() {
   if (!pw) return;
   const r = await window.api.credImport({ passphrase: pw });
   if (!r || r.cancelled) return;
-  if (r.error) { toast('导入失败：' + r.error, 'err'); return; }
-  toast(`导入完成：写入 ${(r.written || []).length}，失败 ${(r.failed || []).length}`, r.ok ? 'ok' : 'err');
+  if (r.error) { toast('导入失败：' + credPwError(r.error), 'err'); return; }
+  const extra = r.legacyFormat ? '（旧格式 v1，建议重新导出一次）' : '';
+  toast(`导入完成：写入 ${(r.written || []).length}，失败 ${(r.failed || []).length}${extra}`, r.ok ? 'ok' : 'err');
   loadCreds();
 }
 
