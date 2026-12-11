@@ -1,6 +1,6 @@
 {
   "name": "safe-center",
-  "version": "2.4.109",
+  "version": "2.4.110",
   "description": "安全卫士 - 网络修复 / 垃圾清理 / 系统设置",
   "main": "main.js",
   "author": "NetRepair",
@@ -47,7 +47,14 @@
         }
       ],
       "icon": "icon.ico",
-      "artifactName": "安全卫士-${version}-安装包.${ext}"
+      "artifactName": "安全卫士-${version}-安装包.${ext}",
+      "signtoolOptions": {
+        "certificateSubjectName": "安全卫士 (SafeCenter)",
+        "signingHashAlgorithms": [
+          "sha256"
+        ],
+        "rfc3161TimeStampServer": "http://timestamp.digicert.com"
+      }
     },
     "nsis": {
       "oneClick": false,

@@ -885,7 +885,7 @@ ipcMain.handle('bigFiles', async (event, opts) => {
   const drive = String((opts && opts.drive) || 'C:');
   const res = await callStreaming(['--bigfiles', minMB, drive, '150'], (p) => {
     try { event.sender.send('big-progress', p); } catch (e) {}
-  }, { type: 'bigfiles', label: '大文件扫描（' + drive + '，>' + minMB + 'MB）' });
+  }, { type: 'bigfiles', label: '大文件扫描（' + drive + '，>' + minMB + 'MB）', timeoutMs: 300000 });
   // 给每个文件附上风险分类（可清理 / 谨慎 / 保留 + 一句话后果），渲染层直接展示
   if (res && Array.isArray(res.items)) {
     const out = bigfileRules.classifyAll(res.items);
@@ -1899,6 +1899,11 @@ let updateCache = { latest: '', url: '', size: 0, notes: '', at: 0 };
 let updateDownloaded = '';
 let updateVerified = false;
 
+// 升级包签名校验：策略来自 app/signing.json（自签名证书指纹 + 是否强制）
+const updateSig = require('./update-signature');
+const signingPolicy = updateSig.loadPolicy(__dirname);
+const verifyAuthenticode = updateSig.verifyAuthenticode;
+
 function cmpVersion(a, b) {
   const pa = String(a || '0').split('.').map(n => parseInt(n, 10) || 0);
   const pb = String(b || '0').split('.').map(n => parseInt(n, 10) || 0);
@@ -2014,9 +2019,39 @@ ipcMain.handle('updateDownload', async (event) => {
     const v = await updater.verifyFile(dest, expected);
     if (!v.ok) { try { fs.unlinkSync(dest); } catch (e) {} return { ok: false, error: '安装包校验失败（SHA256 不匹配），已删除下载文件' }; }
     verified = true;
+
+    // Authenticode 校验：签名有效且指纹匹配才叫"可信发布者"。
+    // 自签名证书在没导入信任的机器上签名状态不是 Valid，所以默认不强制（require=false），
+    // 只在审计里记一条；换成 CA 证书后把 app/signing.json 的 require 改成 true 即 fail-closed。
+    let signStatus = 'NOSIG';
+    let signThumb = '';
+    try {
+      const sig = await verifyAuthenticode(dest);
+      signStatus = sig.status;
+      signThumb = sig.thumbprint;
+      if (!updateSig.signatureTrusted(sig, signingPolicy)) {
+        logLine('WARN', `update signature: status=${sig.status} thumb=${sig.thumbprint || '-'} pinned=${signingPolicy.thumbprint || '-'}`);
+        audit.log({ action: 'update-signature-warn', target: dest, result: 'warn', detail: `status=${sig.status}`, user: currentUser() });
+        if (signingPolicy.require) {
+          try { fs.unlinkSync(dest); } catch (e) {}
+          updateVerified = false;
+          return { ok: false, error: '安装包签名校验未通过，已拒绝自动更新' };
+        }
+      } else {
+        logLine('INFO', 'update signature ok: ' + sig.thumbprint);
+      }
+    } catch (e) {
+      logLine('WARN', 'update signature check failed: ' + e.message);
+      if (signingPolicy.require) {
+        try { fs.unlinkSync(dest); } catch (e2) {}
+        updateVerified = false;
+        return { ok: false, error: '无法校验安装包签名，已拒绝自动更新' };
+      }
+    }
+
     updateDownloaded = dest;
     updateVerified = true;
-    return { ok: true, path: dest, size: fs.statSync(dest).size, verified };
+    return { ok: true, path: dest, size: fs.statSync(dest).size, verified, signature: { status: signStatus, thumbprint: signThumb } };
   } catch (e) { return { ok: false, error: e.message }; }
 });
 
@@ -2570,7 +2605,7 @@ ipcMain.handle('secScan', async () => {
 ipcMain.handle('cleanScan', async (event) => {
   const res = await callStreaming(['--clean-scan'], (p) => {
     try { event.sender.send('clean-progress', p); } catch (e) {}
-  }, { type: 'clean-scan', label: '垃圾扫描' });
+  }, { type: 'clean-scan', label: '垃圾扫描', timeoutMs: 300000 });
   // 给每个清理项附上「删了会怎样 + 建议」（按 id 查表，未知项按 safety 兜底）
   if (res && Array.isArray(res.items)) {
     const out = cleanHints.hintsAll(res.items);

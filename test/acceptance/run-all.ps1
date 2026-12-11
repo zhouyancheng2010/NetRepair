@@ -73,6 +73,17 @@ function New-AccUserData {
   New-Item -ItemType Directory -Path $dir -Force | Out-Null
   return $dir
 }
+# 就绪判定用 TCP 连接：Invoke-WebRequest 会走系统代理/名称解析，本机出现过"curl 能连、IWR 报错"，
+# 把 4 秒的启动误测成 10 秒以上。端口能连上就说明浏览器进程已经起来了。
+function Test-Port([int]$p) {
+  $client = New-Object System.Net.Sockets.TcpClient
+  try {
+    $task = $client.ConnectAsync('127.0.0.1', $p)
+    if (-not $task.Wait(400)) { return $false }
+    return $client.Connected
+  } catch { return $false }
+  finally { try { $client.Close() } catch {} }
+}
 $accUserData = New-AccUserData
 $startupLog = Join-Path $accUserData 'startup.log'
 $swStart = [Diagnostics.Stopwatch]::StartNew()
@@ -80,7 +91,7 @@ $proc = Start-Process -FilePath $exe -ArgumentList "--remote-debugging-port=$Por
 $ready = $false
 for ($i = 0; $i -lt 24; $i++) {
   Start-Sleep -Milliseconds 250
-  try { $null = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/json/list" -UseBasicParsing -TimeoutSec 1; $ready = $true; break } catch {}
+  if (Test-Port $Port) { $ready = $true; break }
 }
 $swStart.Stop()
 $startupMs = $swStart.ElapsedMilliseconds
@@ -128,7 +139,7 @@ $startupLog = Join-Path $accUserData 'startup.log'
 $swWarm = [Diagnostics.Stopwatch]::StartNew()
 $null = Start-Process -FilePath $exe -ArgumentList "--remote-debugging-port=$Port","--user-data-dir=`"$accUserData`"" -PassThru
 $warmReady = $false
-for ($i = 0; $i -lt 24; $i++) { Start-Sleep -Milliseconds 250; try { $null = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/json/list" -UseBasicParsing -TimeoutSec 1; $warmReady = $true; break } catch {} }
+for ($i = 0; $i -lt 24; $i++) { Start-Sleep -Milliseconds 250; if (Test-Port $Port) { $warmReady = $true; break } }
 $swWarm.Stop()
 $warmWindowMs = -1
 for ($k = 0; $k -lt 12; $k++) {

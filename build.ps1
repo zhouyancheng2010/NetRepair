@@ -1,12 +1,15 @@
 ﻿# 安全卫士 - 一键构建部署
-# 用法: .\build.ps1  [-Version 1.6.0] [-SkipPackage] [-SkipInstaller]
+# 用法: .\build.ps1  [-Version 1.6.0] [-SkipPackage] [-SkipInstaller] [-NoSign]
 #   不传 -Version 时使用 app/package.json 里的版本号
 #   默认同时产出「便携版」（dist\）与「安装版」（dist-installer\），两者版本号强制一致
+#   默认自动使用「安全卫士 (SafeCenter)」自签名证书签产物；没有证书则跳过（-NoSign 强制跳过）
 
 param(
     [string]$Version,
     [switch]$SkipPackage,
-    [switch]$SkipInstaller
+    [switch]$SkipInstaller,
+    [switch]$NoSign,
+    [string]$SignSubject = '安全卫士 (SafeCenter)'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -16,6 +19,42 @@ if (-not $root) { $root = Split-Path -Parent $MyInvocation.MyCommand.Path }
 $appDir = Join-Path $root 'app'
 $coreDir = Join-Path $root 'core'
 $distDir = Join-Path $root 'dist'
+
+# 代码签名：electron-builder 26 通过 win.signtoolOptions.certificateSubjectName 从证书存储取证书，
+# 打包时会把主 exe / 托盘 stub / 后端 exe 一起签掉（安装包 payload 才是签过的）。
+# 注意：不要留空或依赖自动发现——本机还有别的产品证书（EngRise / FileLock），会被误用。
+$signCert = @(
+    Get-ChildItem 'Cert:\CurrentUser\My' -CodeSigningCert -ErrorAction SilentlyContinue
+    Get-ChildItem 'Cert:\LocalMachine\My' -CodeSigningCert -ErrorAction SilentlyContinue
+) | Where-Object { $_.Subject -like "*$SignSubject*" -and $_.HasPrivateKey } | Select-Object -First 1
+$signEnabled = (-not $NoSign) -and ($null -ne $signCert)
+if (-not $signEnabled -and -not $NoSign) {
+    throw ("未找到主题包含 `"$SignSubject`" 的代码签名证书。`n" +
+        "  · 本机构建请先确认证书还在 Cert:\CurrentUser\My（见 tools\signing\README.md）`n" +
+        "  · 确实要出未签名包，请显式加 -NoSign")
+}
+$pkgPathEarly = Join-Path $appDir 'package.json'
+$signtoolOptionsDefault = [pscustomobject]@{
+    certificateSubjectName = $SignSubject
+    signingHashAlgorithms  = @('sha256')
+    rfc3161TimeStampServer = 'http://timestamp.digicert.com'
+}
+function Set-SigntoolConfig([bool]$enable) {
+    $json = Get-Content $pkgPathEarly -Raw -Encoding UTF8 | ConvertFrom-Json
+    if (-not $json.build -or -not $json.build.win) { return }
+    if ($enable) {
+        if ($json.build.win.signtoolOptions) { return }
+        $json.build.win | Add-Member -NotePropertyName signtoolOptions -NotePropertyValue $signtoolOptionsDefault -Force
+    } else {
+        if (-not $json.build.win.signtoolOptions) { return }
+        $json.build.win.PSObject.Properties.Remove('signtoolOptions')
+    }
+    $text = $json | ConvertTo-Json -Depth 20
+    [System.IO.File]::WriteAllText($pkgPathEarly, $text + "`n", (New-Object System.Text.UTF8Encoding($false)))
+}
+# 自愈：上次 -NoSign 构建中断可能把配置删了；有证书且本次未禁用时补回来
+if ($signEnabled) { Set-SigntoolConfig $true }
+else { Set-SigntoolConfig $false }   # -NoSign：必须显式移除，否则会误用别的证书
 
 function Step($n, $msg) { Write-Host "`n[$n] $msg" -ForegroundColor Cyan }
 
@@ -147,7 +186,7 @@ if (Test-Path $target) {
 # 用唯一临时目录，避开被 DLP/杀软锁住的旧 _pack
 $stage = Join-Path $distDir ('_pack-' + (Get-Date -Format 'HHmmss'))
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue }
-$env:CSC_IDENTITY_AUTO_DISCOVERY = 'false'
+
 & npx electron-builder --win dir --x64 --config.directories.output="$stage" | Out-Null
 $packExit = $LASTEXITCODE
 Pop-Location
@@ -349,7 +388,7 @@ if (-not $SkipInstaller) {
 
     $env:ELECTRON_MIRROR = 'https://npmmirror.com/mirrors/electron/'
     $env:ELECTRON_BUILDER_BINARIES_MIRROR = 'https://npmmirror.com/mirrors/electron-builder-binaries/'
-    $env:CSC_IDENTITY_AUTO_DISCOVERY = 'false'
+
     Remove-Item Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
     Remove-Item Env:\NETREPAIR_VIEW -ErrorAction SilentlyContinue
 
@@ -390,6 +429,17 @@ if (-not $SkipInstaller) {
     Write-Host '  版本一致性校验通过（便携版 = 安装版 = MSI = 目标版本）'
 } else {
     Write-Host "`n[5] 跳过安装版打包（-SkipInstaller）" -ForegroundColor Yellow
+}
+
+# ---------- 5.5 代码签名 ----------
+# electron-builder 已用 CSC_NAME 签了主 exe 与安装包；这里补签它覆盖不到的
+# 托盘 stub / 后端 exe，并对全部产物做一次"指纹必须匹配"的校验（幂等，可重复执行）。
+if ($signEnabled) {
+    Step '5.5' '代码签名'
+    & (Join-Path $root 'tools\signing\sign-artifacts.ps1') -Version $Version -Subject $SignSubject -PortableDir (Join-Path $distDir ("安全卫士-" + $Version + "-win32-x64")) -InstallerDir (Join-Path $root 'dist-installer')
+    if ($LASTEXITCODE -ne 0) { throw '代码签名失败（详见上方输出）' }
+} else {
+    Write-Host "`n[5.5] 跳过代码签名（-NoSign 或未找到证书 `"$SignSubject`"）" -ForegroundColor Yellow
 }
 
 # ---------- 6. 汇总 ----------

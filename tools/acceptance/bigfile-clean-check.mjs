@@ -683,7 +683,8 @@ try {
 /* ---------------- C. 垃圾清理页安全提示 ---------------- */
 try {
   await ev(`switchView('clean'); 1`);
-  const appeared = await waitFor(`document.querySelectorAll('#cleanList .clean-item').length > 0`, 30000, 250);
+  // 真实扫描在慢盘/高负载下要 60-120s，等 30s 会误判成"没出现"而整组跳过
+  const appeared = await waitFor(`document.querySelectorAll('#cleanList .clean-item').length > 0`, 150000, 250);
   if (!appeared) {
     const total = await ev(`document.querySelectorAll('#cleanList .clean-item').length`);
     const tip = await ev(`(() => { const el = document.querySelector('#cleanList .empty-tip'); return el ? (el.textContent || '').trim() : ''; })()`);

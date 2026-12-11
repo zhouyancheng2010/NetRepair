@@ -5,11 +5,26 @@ Windows 网络修复 / 垃圾清理 / 网络管理 / 蓝屏修复 / 进程与服
 - **完整文档**：[安全卫士-项目归档.md](安全卫士-项目归档.md) ——项目说明、设计方案、零基础复现教程都在里面
 - **可直接运行**：`dist\安全卫士-2.4.108-win32-x64\安全卫士.exe`
 - **安装包**：`dist-installer\`（如存在）
-- **重新构建**：`.\build.ps1 -Version x.y.z`
+- **重新构建**：`.\build.ps1 -Version x.y.z`（找到签名证书会自动签；`-NoSign` 可关）
+- **代码签名**：`tools\signing\`（自签名证书 + `install-cert.ps1` 建立信任，详见 [签名说明](tools/signing/README.md)）
 - **自动化验收**：`node --test`（单元）+ `node tools\acceptance\a9-a4-check.mjs <端口> <输出目录>`（真机 UI）+ `test\acceptance\run-all.ps1 -Version x.y.z`（L1–L6）
 
-## v2.4.109 新增 / 修复
+## 代码签名（自签名）
 
+产物默认用项目自己的自签名证书签名（主题 `CN=安全卫士 (SafeCenter)`，指纹 `068EBEAC…`），用于让 Windows 在**导入过该证书的机器**上显示真实发布者，而不是「未知发布者」。
+
+```powershell
+# 在目标机器上建立信任（撤销信任加 -Remove）
+.\tools\signing\install-cert.ps1 -Scope LocalMachine   # 需管理员，本机所有用户
+.\tools\signing\install-cert.ps1 -Scope CurrentUser    # 只需当前用户
+
+# 验证
+Get-AuthenticodeSignature 'D:\Program Files\安全卫士\安全卫士.exe' | Format-List Status, SignerCertificate
+```
+
+**边界**：自签名不是全球可信，未导入证书的机器仍会提示「未知发布者 / SmartScreen」；要彻底消除提示需要 CA 签发的 OV/EV 代码签名证书（换证书只改 `-SignSubject` 与 `app/signing.json` 的指纹）。私钥不可导出，只存在于构建机。详见 [tools/signing/README.md](tools/signing/README.md)。
+
+## v2.4.109 新增 / 修复
 - **大文件页：风险标签 + 一句话后果**。每个文件显示「可清理 / 谨慎 / 保留」+ 类型（更新缓存、虚拟磁盘、系统日志、旧安装包…）+「删了会怎样」；保留项（System32、WinRE、程序本体、事件日志）直接禁用勾选；顶部按档位筛选，全选只选「可清理」；删除确认按档位分组，谨慎项二次确认。
 - **垃圾清理页：同样的安全提示**。每项加档位徽章与「删了会怎样」，顶部汇总显示「其中谨慎 N 项」；回收站、系统事件日志、休眠文件、WinSxS、还原点、闲置用户配置都标为谨慎并写清不可逆后果。
 - 新增 `app/bigfile-rules.js`（按路径/扩展名/目录判定三档）与 `app/clean-item-hints.js`（按清理项 id 给出后果与建议），均为纯函数 + 单测。

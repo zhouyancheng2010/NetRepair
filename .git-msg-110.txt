@@ -1,0 +1,30 @@
+feat(签名): 自签名代码签名证书 + 构建自动签名 + 升级链签名校验（v2.4.110）
+
+签名材料
+- tools/signing/：专用自签名证书（CN=安全卫士 (SafeCenter), O=SafeCenter, C=CN，
+  EKU=Code Signing，RSA3072/SHA256，3 年，私钥不可导出）公钥 .cer + 说明
+- sign-artifacts.ps1：对已构建产物补签 + 校验（幂等）；install-cert.ps1：目标机导入/移除信任
+- 本机已导入 LocalMachine\Root + TrustedPublisher 与 CurrentUser 同名存储，签名校验 all Valid
+
+构建
+- electron-builder 26 通过 win.signtoolOptions.certificateSubjectName 从证书存储取证书，
+  打包时把主 exe / 托盘 stub / 后端 exe 一起签掉 → 安装包 payload 也是签过的
+- build.ps1 增加 -NoSign / -SignSubject，未找到证书时明确报错（避免误用本机其它产品证书）；
+  新增 [5.5] 代码签名步骤，调 sign-artifacts.ps1 补签并全量校验指纹
+- 注意：subject 不能留空，留空会触发 electron-builder 自动发现并误用 EngRise 证书
+
+升级链
+- app/update-signature.js：Authenticode 校验（PowerShell 取 Status+Thumbprint，超时 15s，可注入 spawn）
+- app/signing.json：记录证书指纹与 require 开关
+- updateDownload 在 SHA256 校验后追加签名校验：require=false 时只记审计告警，require=true 时拒绝更新
+
+顺带修
+- bigFiles / cleanScan 的流式超时 180s→300s（本机 55 万文件扫描实测 120s，高负载会超时）
+- run-all.ps1 就绪探测改用 TCP 连接（Invoke-WebRequest 走系统代理，把 2.3s 启动误测成 10s+）
+- bigfile-clean-check.mjs 清理页等待 30s→150s（真实扫描 60-120s，避免整组跳过）
+
+验收
+- node --test：295 通过（新增 9 项签名策略用例）
+- run-all.ps1 -Version 2.4.110：L1–L6 PASS（窗口 194ms、启动 328ms、内存 1398MB、空闲 CPU 0%）
+- 安装后 D:\Program Files 三个 exe 签名均 Valid（payload 已签）
+- a9-a4 18/18；bigfile-clean 11/11（清理页另做 26/26 徽章+后果复核并截图）
