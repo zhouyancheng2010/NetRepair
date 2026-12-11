@@ -212,23 +212,53 @@ function Publish-ReleaseAsset {
 }
 
 $tag = "v$Version"
-$body = @"
-安全卫士 v$Version
 
-- 系统服务 / 进程 / 大文件三个长列表统一表头排序（升序 → 降序 → 取消）、搜索框筛选、底部分页与键盘操作（Tab 到表头 + Enter）
-- 大文件勾选改为按路径维护：排序、翻页、筛选后仍是同一批文件；筛选态下「取消全选」会清空全部选择，不会漏删看不见的项
-- 任务中心接入真实长任务：网络检测 / 修复 / 垃圾扫描与清理 / 端口扫描 / 大文件扫描 / 用户、共享、凭据、快照的导入导出 / Docker 回收
-- 任务可取消（杀子进程）；提权执行中的任务不再提供「取消」，避免界面显示已取消而后台仍在执行
-- 失败任务在面板显示错误码与说明；终态任务只保留最近 20 条，可一键清空
-- 旧版表格渲染保留回滚开关：启动参数加 ?legacy-table=1（开发排查用）
+# 发版正文优先取 docs/CHANGELOG.md 里对应版本的段落；取不到再退回一句话摘要。
+# 这样"改了什么"只有一处来源，Release 页面与仓库不会各说各话。
+function Get-ChangelogSection([string]$ver) {
+  $file = Join-Path $root 'docs\CHANGELOG.md'
+  if (-not (Test-Path -LiteralPath $file)) { return $null }
+  $lines = Get-Content -LiteralPath $file -Encoding UTF8
+  $pattern = '^##\s*\[' + [regex]::Escape($ver) + '\]'
+  $start = -1
+  for ($i = 0; $i -lt $lines.Count; $i++) {
+    if ($lines[$i] -match $pattern) { $start = $i; break }
+  }
+  if ($start -lt 0) { return $null }
+  $out = New-Object System.Collections.Generic.List[string]
+  for ($i = $start + 1; $i -lt $lines.Count; $i++) {
+    if ($lines[$i] -match '^##\s') { break }
+    $out.Add($lines[$i])
+  }
+  $text = ($out -join "`n").Trim()
+  if ($text.Length -lt 20) { return $null }
+  return $text
+}
 
-安装（附件为英文名，内容即中文安装包）：
+$assetBlock = @"
+
+### 安装包（附件为英文名，内容即中文安装包）
+
 - 普通用户：SafeCenter-$Version-Setup.exe
 - 域/批量分发：SafeCenter-$Version-Setup.msi（msiexec /i ... /qn）
 - 免安装：SafeCenter-$Version-Portable.zip
 
-三个附件均附 .sha256 校验文件（格式：<hash>  <文件名>）。
+三个附件均附 .sha256 校验文件（格式：`<hash>  <文件名>`）。
+自签名证书：首次安装会提示"未知发布者"，按 README 的"代码签名"一节导入证书后即显示发布者。
 "@
+
+$changeLog = Get-ChangelogSection $Version
+if ($changeLog) {
+  $body = "安全卫士 v$Version`n`n" + $changeLog + "`n" + $assetBlock
+  Write-Host "  正文来源：docs/CHANGELOG.md [$Version]"
+} else {
+  $body = @"
+安全卫士 v$Version
+
+本次更新见仓库 docs/CHANGELOG.md。
+"@ + $assetBlock
+  Write-Host "  警告：CHANGELOG 里没有 [$Version] 段落，正文使用摘要" -ForegroundColor Yellow
+}
 
 # 0) 打 tag 并推送：tag 必须指向当前 HEAD，且不能强推（旧实现 git tag -f + push -f，失败还继续发 Release）
 # 注意：Windows PowerShell 5.1 会把原生命令的 stderr 当成 ErrorRecord，配合 $ErrorActionPreference='Stop'
