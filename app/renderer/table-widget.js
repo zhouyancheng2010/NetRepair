@@ -409,6 +409,13 @@
     return (row) => row;
   }
 
+  /** 该行是否允许勾选（未声明 isSelectable 时一律允许）。 */
+  function makeSelectable(options) {
+    const sel = options.selectable || {};
+    if (typeof sel.isSelectable === 'function') return sel.isSelectable;
+    return () => true;
+  }
+
   /**
    * 挂载表格组件。
    * @param {Element} tableEl 容器（内部会安排 表头 / 滚动体 / 分页 三块）
@@ -423,6 +430,7 @@
     const options = normalizeOptions(opts);
     const columns = options.columns.filter((col) => col && typeof col === 'object' && col.key);
     const keyOf = makeKeyOf(options);
+    const selectableOf = makeSelectable(options);
 
     const state = {
       rows: options.rows.slice(),
@@ -629,7 +637,13 @@
         const chk = el('input', 'tw-chk');
         chk.type = 'checkbox';
         chk.setAttribute('aria-label', '选择该行');
-        chk.checked = selected.has(keyOf(row));
+        const canPick = selectableOf(row) !== false;
+        chk.checked = canPick && selected.has(keyOf(row));
+        chk.disabled = !canPick;
+        if (!canPick) {
+          chk.title = '该文件不建议删除，已禁止勾选';
+          node.classList.add('tw-no-pick');
+        }
         chk.addEventListener('change', () => setSelected(row, chk.checked));
         cell.appendChild(chk);
         node.appendChild(cell);
@@ -676,6 +690,7 @@
 
     /* ---------- 勾选 ---------- */
     function setSelected(row, on) {
+      if (on && selectableOf(row) === false) return;   // 不可勾选的行（如系统文件）直接忽略
       const key = keyOf(row);
       if (on) selected.add(key);
       else selected.delete(key);
@@ -686,6 +701,7 @@
     }
 
     function toggleRow(row) {
+      if (selectableOf(row) === false) return;
       setSelected(row, !selected.has(keyOf(row)));
     }
 
@@ -879,7 +895,11 @@
       /** 全选 / 全不选：作用范围是“当前筛选后的全部行”，不只是本页。 */
       selectAll(on) {
         const all = lastView ? lastView.itemsAll : [];
-        all.forEach((row) => { if (on) selected.add(keyOf(row)); else selected.delete(keyOf(row)); });
+        all.forEach((row) => {
+          if (on && selectableOf(row) === false) return;
+          if (on) selected.add(keyOf(row));
+          else selected.delete(keyOf(row));
+        });
         syncSelectionUi();
         if (options.onSelectionChange) {
           try { options.onSelectionChange(Array.from(selected)); } catch (e) { /* 忽略 */ }

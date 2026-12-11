@@ -65,11 +65,16 @@ Get-Process -Name 安全卫士 -ErrorAction SilentlyContinue | Stop-Process -For
 Start-Sleep -Seconds 2
 $exe = $ExePath
 if (-not (Test-Path $exe)) { $exe = Join-Path $root ("dist\安全卫士-{0}-win32-x64\安全卫士.exe" -f $Version) }
-# 用临时 user-data-dir 启动：验收里的「快速访问镜像」等操作不会写进用户真实配置
-$accUserData = Join-Path $env:TEMP ("nr-acc-ud-" + $Version)
-Remove-Item $accUserData -Recurse -Force -ErrorAction SilentlyContinue
+# 用临时 user-data-dir 启动：验收里的「快速访问镜像」等操作不会写进用户真实配置。
+# 每次启动都用全新目录：强杀会留下 Chromium 单实例锁，复用目录会让新实例直接退出（L5 采不到内存/CPU）。
+function New-AccUserData {
+  $dir = Join-Path $env:TEMP ("nr-acc-ud-" + $Version + "-" + (Get-Date -Format 'HHmmssfff'))
+  Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+  New-Item -ItemType Directory -Path $dir -Force | Out-Null
+  return $dir
+}
+$accUserData = New-AccUserData
 $startupLog = Join-Path $accUserData 'startup.log'
-Remove-Item $startupLog -Force -ErrorAction SilentlyContinue
 $swStart = [Diagnostics.Stopwatch]::StartNew()
 $proc = Start-Process -FilePath $exe -ArgumentList "--remote-debugging-port=$Port","--user-data-dir=`"$accUserData`"" -PassThru
 $ready = $false
@@ -97,11 +102,29 @@ if ($ready) {
 
 # 热启动测量（冷启动首次受杀软/asar 冷读影响，单独记录）
 $coldWindowMs = $windowMs; $coldStartupMs = $startupMs
+# 内存 / 空闲 CPU 先在"冷启动实例"上测：强杀进程偶尔会在内核里短暂挂住（单实例锁不释放），
+# 那会导致热启动实例直接退出、内存/CPU 采不到；这里不再依赖热启动成功与否。
+$mem = 0; $cpuPct = -1
+if ($ready) {
+  $p1 = @(Get-Process -Name 安全卫士 -ErrorAction SilentlyContinue)
+  if ($p1.Count -gt 0) {
+    $mem = [math]::Round((($p1 | Measure-Object WorkingSet64 -Sum).Sum) / 1MB, 1)
+    $t1 = ($p1 | ForEach-Object { $_.TotalProcessorTime.TotalMilliseconds } | Measure-Object -Sum).Sum
+    Start-Sleep -Seconds 10
+    $p2 = @(Get-Process -Name 安全卫士 -ErrorAction SilentlyContinue)
+    if ($p2.Count -gt 0) {
+      $t2 = ($p2 | ForEach-Object { $_.TotalProcessorTime.TotalMilliseconds } | Measure-Object -Sum).Sum
+      $cores = [Environment]::ProcessorCount
+      $delta = [math]::Max(0, ($t2 - $t1))
+      $cpuPct = [math]::Round(($delta / 10000) / $cores, 2)
+    }
+  }
+}
 Get-Process -Name 安全卫士 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-Start-Sleep -Seconds 2
-# 强杀会留下 Chromium 的单实例锁（Singleton*），不清掉的话热启动实例会直接退出 → 内存/CPU 采不到
-Remove-Item $accUserData -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item $startupLog -Force -ErrorAction SilentlyContinue
+Start-Sleep -Seconds 3
+# 热启动只用于测"第二次启动耗时"；失败（单实例锁未释放/进程挂住）不算 L5 失败
+$accUserData = New-AccUserData
+$startupLog = Join-Path $accUserData 'startup.log'
 $swWarm = [Diagnostics.Stopwatch]::StartNew()
 $null = Start-Process -FilePath $exe -ArgumentList "--remote-debugging-port=$Port","--user-data-dir=`"$accUserData`"" -PassThru
 $warmReady = $false
@@ -114,19 +137,6 @@ for ($k = 0; $k -lt 12; $k++) {
     $m2 = Select-String -Path $startupLog -Pattern '^(\d+)\twindow-shown' | Select-Object -First 1
     if ($m2) { $warmWindowMs = [int]$m2.Matches[0].Groups[1].Value; break }
   }
-}
-# 内存 / 空闲 CPU（在热启动实例上测量）
-$mem = 0; $cpuPct = -1
-if ($warmReady) {
-  $p1 = @(Get-Process -Name 安全卫士 -ErrorAction SilentlyContinue)
-  $mem = [math]::Round((($p1 | Measure-Object WorkingSet64 -Sum).Sum) / 1MB, 1)
-  $t1 = ($p1 | ForEach-Object { $_.TotalProcessorTime.TotalMilliseconds } | Measure-Object -Sum).Sum
-  Start-Sleep -Seconds 10
-  $p2 = @(Get-Process -Name 安全卫士 -ErrorAction SilentlyContinue)
-  $t2 = ($p2 | ForEach-Object { $_.TotalProcessorTime.TotalMilliseconds } | Measure-Object -Sum).Sum
-  $cores = [Environment]::ProcessorCount
-  $delta = [math]::Max(0, ($t2 - $t1))
-  $cpuPct = [math]::Round(($delta / 10000) / $cores, 2)
 }
 Get-Process -Name 安全卫士 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 if ($warmReady -and $warmWindowMs -ge 0) { $windowMs = $warmWindowMs; $startupMs = $swWarm.ElapsedMilliseconds }

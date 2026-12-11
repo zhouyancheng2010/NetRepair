@@ -81,17 +81,30 @@ const isProtectedPath = pathGuard.isProtectedPath;
 /**
  * 仅管理员可写的临时脚本目录（替代 %TEMP%，堵掉"先写脚本、再 UAC 执行"的 TOCTOU）。
  * 权限：SYSTEM 与 Administrators 完全控制，其余无访问。
+ *
+ * 注意：icacls 在本机要 2 秒以上，绝不能每次 runPS 都跑（旧实现会让每个 PS 调用多等 2s，
+ * 启动时的 netguard 两个调用直接把主线程堵住）。这里只做一次，且用异步 + 缓存 Promise。
  */
-function secureScriptDir() {
+let scriptDirReady = null;
+function ensureScriptDir() {
+  if (scriptDirReady) return scriptDirReady;
   const dir = path.join(process.env.ProgramData || 'C:\\ProgramData', 'safe-center', 'run');
-  try {
-    fs.mkdirSync(dir, { recursive: true });
-    spawnSync('icacls', [dir, '/inheritance:r', '/grant:r',
-      '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F'], { windowsHide: true });
-  } catch (e) {
-    logLine('WARN', 'secureScriptDir: ' + e.message);
-  }
-  return dir;
+  scriptDirReady = new Promise((resolve) => {
+    try { fs.mkdirSync(dir, { recursive: true }); } catch (e) { logLine('WARN', 'mkdir run dir: ' + e.message); }
+    let child;
+    try {
+      child = spawn('icacls', [dir, '/inheritance:r', '/grant:r',
+        '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F'], { windowsHide: true });
+    } catch (e) {
+      logLine('WARN', 'icacls run dir: ' + e.message);
+      return resolve(dir);
+    }
+    const done = () => resolve(dir);
+    child.on('close', done);
+    child.on('error', done);
+    setTimeout(() => { try { child.kill(); } catch (e) {} resolve(dir); }, 8000);
+  });
+  return scriptDirReady;
 }
 
 const EXE_NAME = 'NetRepair.exe';
@@ -870,9 +883,15 @@ ipcMain.handle('wakeOnLan', async (event, mac) => callDirect(['--wol', String(ma
 ipcMain.handle('bigFiles', async (event, opts) => {
   const minMB = String((opts && opts.minMB) || 500);
   const drive = String((opts && opts.drive) || 'C:');
-  return callStreaming(['--bigfiles', minMB, drive, '150'], (p) => {
+  const res = await callStreaming(['--bigfiles', minMB, drive, '150'], (p) => {
     try { event.sender.send('big-progress', p); } catch (e) {}
   }, { type: 'bigfiles', label: '大文件扫描（' + drive + '，>' + minMB + 'MB）' });
+  // 给每个文件附上风险分类（可清理 / 谨慎 / 保留 + 一句话后果），渲染层直接展示
+  if (res && Array.isArray(res.items)) {
+    const out = bigfileRules.classifyAll(res.items);
+    return Object.assign({}, res, { items: out.items, counts: out.counts });
+  }
+  return res;
 });
 
 ipcMain.handle('listDrives', async () => {
@@ -931,14 +950,16 @@ function tmpName(ext) { return path.join(os.tmpdir(), `nr-${Date.now()}-${Math.r
 
 // 运行脚本，把 -Out 写到 outFile；返回退出码
 // taskId（可选）：登记到任务中心后，可被“取消”杀掉这个 powershell 子进程
-function runPS(name, args, elevated, outFile, taskId) {
+async function runPS(name, args, elevated, outFile, taskId) {
+  // 管理员专属脚本目录只准备一次（icacls 要 2s+，不能每条都跑）
+  const scriptDir = await ensureScriptDir();
   return new Promise((resolve) => {
     let script;
     try { script = fs.readFileSync(psScript(name), 'utf8').replace(/^\uFEFF/, ''); }
     catch (e) { return resolve(-1); }
     // wrapper 写在管理员专属目录（SYSTEM + Administrators），%TEMP% 路径可预测且同用户可写，
     // 旧实现存在“先写脚本、再 UAC 执行”的 TOCTOU。
-    const wrapper = path.join(secureScriptDir(), `nr-${Date.now()}-${Math.random().toString(16).slice(2, 7)}.ps1`);
+    const wrapper = path.join(scriptDir, `nr-${Date.now()}-${Math.random().toString(16).slice(2, 7)}.ps1`);
     try {
       // 目标脚本内容内联进 wrapper，避免 asar 路径无法被 powershell 直接读取
       const code = script + "\n";
@@ -1779,6 +1800,8 @@ const recovery = require('./recovery');
 const cleaner = require('./cleaner');
 const taskCenter = require('./task-center');
 const taskStore = require('./tasks');
+const bigfileRules = require('./bigfile-rules');
+const cleanHints = require('./clean-item-hints');
 
 /* ---------------- 任务中心打点（A4） ---------------- */
 // 长任务统一在此登记：进入前 create、进度 update、结束 finish/fail、取消 cancel + 杀子进程。
@@ -2545,9 +2568,15 @@ ipcMain.handle('secScan', async () => {
 });
 
 ipcMain.handle('cleanScan', async (event) => {
-  return callStreaming(['--clean-scan'], (p) => {
+  const res = await callStreaming(['--clean-scan'], (p) => {
     try { event.sender.send('clean-progress', p); } catch (e) {}
   }, { type: 'clean-scan', label: '垃圾扫描' });
+  // 给每个清理项附上「删了会怎样 + 建议」（按 id 查表，未知项按 safety 兜底）
+  if (res && Array.isArray(res.items)) {
+    const out = cleanHints.hintsAll(res.items);
+    return Object.assign({}, res, { items: out.items, hintCounts: out.counts });
+  }
+  return res;
 });
 
 ipcMain.handle('clean', async (event, ids) => {

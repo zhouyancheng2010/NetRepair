@@ -1,0 +1,124 @@
+{
+  "ok": true,
+  "views": [
+    {
+      "view": "network",
+      "ok": false,
+      "detail": "{\"exceptionId\":1,\"text\":\"Uncaught\",\"lineNumber\":0,\"columnNumber\":0,\"scriptId\":\"8\",\"stackTrace\":{\"callFrames\":[{\"function"
+    },
+    {
+      "view": "clean",
+      "ok": false,
+      "detail": "{\"exceptionId\":2,\"text\":\"Uncaught\",\"lineNumber\":0,\"columnNumber\":0,\"scriptId\":\"9\",\"stackTrace\":{\"callFrames\":[{\"function"
+    },
+    {
+      "view": "big",
+      "ok": false,
+      "detail": "{\"exceptionId\":3,\"text\":\"Uncaught\",\"lineNumber\":0,\"columnNumber\":0,\"scriptId\":\"10\",\"stackTrace\":{\"callFrames\":[{\"functio"
+    },
+    {
+      "view": "nm",
+      "ok": false,
+      "detail": "{\"exceptionId\":4,\"text\":\"Uncaught\",\"lineNumber\":0,\"columnNumber\":0,\"scriptId\":\"11\",\"stackTrace\":{\"callFrames\":[{\"functio"
+    },
+    {
+      "view": "bsod",
+      "ok": false,
+      "detail": "{\"exceptionId\":5,\"text\":\"Uncaught\",\"lineNumber\":0,\"columnNumber\":0,\"scriptId\":\"12\",\"stackTrace\":{\"callFrames\":[{\"functio"
+    },
+    {
+      "view": "audit",
+      "ok": false,
+      "detail": "{\"exceptionId\":6,\"text\":\"Uncaught\",\"lineNumber\":0,\"columnNumber\":0,\"scriptId\":\"13\",\"stackTrace\":{\"callFrames\":[{\"functio"
+    },
+    {
+      "view": "sys",
+      "ok": false,
+      "detail": "{\"exceptionId\":7,\"text\":\"Uncaught\",\"lineNumber\":0,\"columnNumber\":0,\"scriptId\":\"14\",\"stackTrace\":{\"callFrames\":[{\"functio"
+    },
+    {
+      "view": "share",
+      "ok": false,
+      "detail": "{\"exceptionId\":8,\"text\":\"Uncaught\",\"lineNumber\":0,\"columnNumber\":0,\"scriptId\":\"15\",\"stackTrace\":{\"callFrames\":[{\"functio"
+    },
+    {
+      "view": "users",
+      "ok": false,
+      "detail": "{\"exceptionId\":9,\"text\":\"Uncaught\",\"lineNumber\":0,\"columnNumber\":0,\"scriptId\":\"16\",\"stackTrace\":{\"callFrames\":[{\"functio"
+    },
+    {
+      "view": "cred",
+      "ok": false,
+      "detail": "{\"exceptionId\":10,\"text\":\"Uncaught\",\"lineNumber\":0,\"columnNumber\":0,\"scriptId\":\"17\",\"stackTrace\":{\"callFrames\":[{\"functi"
+    },
+    {
+      "view": "snapshot",
+      "ok": false,
+      "detail": "{\"exceptionId\":11,\"text\":\"Uncaught\",\"lineNumber\":0,\"columnNumber\":0,\"scriptId\":\"18\",\"stackTrace\":{\"callFrames\":[{\"functi"
+    },
+    {
+      "view": "power",
+      "ok": false,
+      "detail": "{\"exceptionId\":12,\"text\":\"Uncaught\",\"lineNumber\":0,\"columnNumber\":0,\"scriptId\":\"19\",\"stackTrace\":{\"callFrames\":[{\"functi"
+    },
+    {
+      "view": "quickaccess",
+      "ok": false,
+      "detail": "{\"exceptionId\":13,\"text\":\"Uncaught\",\"lineNumber\":0,\"columnNumber\":0,\"scriptId\":\"20\",\"stackTrace\":{\"callFrames\":[{\"functi"
+    },
+    {
+      "view": "startup",
+      "ok": false,
+      "detail": "{\"exceptionId\":14,\"text\":\"Uncaught\",\"lineNumber\":0,\"columnNumber\":0,\"scriptId\":\"21\",\"stackTrace\":{\"callFrames\":[{\"functi"
+    },
+    {
+      "view": "cap",
+      "ok": false,
+      "detail": "{\"exceptionId\":15,\"text\":\"Uncaught\",\"lineNumber\":0,\"columnNumber\":0,\"scriptId\":\"22\",\"stackTrace\":{\"callFrames\":[{\"functi"
+    },
+    {
+      "view": "crypt",
+      "ok": false,
+      "detail": "{\"exceptionId\":16,\"text\":\"Uncaught\",\"lineNumber\":0,\"columnNumber\":0,\"scriptId\":\"23\",\"stackTrace\":{\"callFrames\":[{\"functi"
+    },
+    {
+      "view": "settings",
+      "ok": false,
+      "detail": "{\"exceptionId\":17,\"text\":\"Uncaught\",\"lineNumber\":0,\"columnNumber\":0,\"scriptId\":\"24\",\"stackTrace\":{\"callFrames\":[{\"functi"
+    }
+  ],
+  "controls": {
+    "nav": 17,
+    "qaMirror": true,
+    "qaSave": true,
+    "qaFolder": true,
+    "qaAuto": true,
+    "powerCards": true,
+    "capFilter": true,
+    "cryptSteps": true,
+    "ctxNav": false
+  },
+  "interact": {
+    "save": null,
+    "open": null,
+    "error": "{\"exceptionId\":18,\"text\":\"Uncaught\",\"lineNumber\":0,\"columnNumber\":0,\"scriptId\":\"26\",\"stackTrace\":{\"callFrames\":[{\"functionName\":\"\",\"scriptId\":\"26\",\"url\":\"\",\"lineNumber\":0,\"columnNumber\":0}]},\"exceptio",
+    "viewSwitch": [
+      {
+        "view": "users",
+        "ms": 15183,
+        "ok": true
+      },
+      {
+        "view": "startup",
+        "ms": 2,
+        "ok": true
+      },
+      {
+        "view": "cred",
+        "ms": 5311,
+        "ok": true
+      }
+    ]
+  },
+  "exceptions": []
+}

@@ -1,0 +1,29 @@
+feat(安全提示): 大文件与垃圾清理页加风险标签 + 一句话后果（v2.4.109）
+
+用户痛点：大文件列表只有路径/大小/日期，25 个 4.5G/1.4G 的文件不知道该不该删；
+垃圾清理页只有名称+说明，看不出"删了会怎样"。
+
+新增（纯函数 + 单测）
+- app/bigfile-rules.js：按路径/扩展名/目录把文件判成 safe|careful|keep 三档，
+  附 category/title/reason/suggestion；规则顺序为「硬保留 → 明确缓存 → 谨慎 →
+  Program Files 兜底 → 通用可清理 → 未知按谨慎」
+- app/clean-item-hints.js：按清理项 id 给出 consequence（删了会怎样）与 suggestion，
+  未登记的按 C++ safety 兜底；回收站/事件日志/休眠文件/WinSxS/还原点/闲置配置一律谨慎
+- app/main.js：bigFiles 返回前 classifyAll、cleanScan 返回前 hintsAll
+
+界面
+- 大文件行内「色点 + 档位 + 类型 + 后果」，保留项禁用勾选（组件新增 selectable.isSelectable）
+- 顶部档位 chips（全部/可清理/谨慎/保留），全选只选可清理，底部按档位统计
+- 删除确认按档位分组，谨慎项二次确认；300 条截断在确认框明说
+- 清理页每项「档位徽章 + 删了会怎样」，顶部「其中谨慎 N 项」；原始说明与建议进 title
+
+顺带修
+- runPS 的 icacls 只执行一次（本机 2s+/次，旧实现让每个 PS 调用多等 2s，启动被堵）
+- run-all 验收：内存/CPU 改在冷启动实例测（强杀偶发内核挂住导致热启动实例退出）；
+  每次启动用全新 user-data-dir；L2 判定改为「有内容 + 无 error + 非 ok=false」
+- build.ps1：产物清单补托盘 exe + 时间戳、版本号替换加断言；publish 脚本原子上传 + 不强推 tag
+
+验收
+- node --test：286 通过（新增 20 项规则/提示用例）
+- run-all.ps1 -Version 2.4.109：L1–L6 PASS（窗口 567ms、启动 4638ms、内存 1178MB、空闲 CPU 0%）
+- bigfile-clean-check.mjs：11/11；a9-a4-check.mjs：18/18（均为安装包真机）

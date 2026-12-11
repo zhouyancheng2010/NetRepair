@@ -1,0 +1,129 @@
+{
+  "ok": true,
+  "views": [
+    {
+      "view": "network",
+      "ok": true,
+      "detail": "view-network"
+    },
+    {
+      "view": "clean",
+      "ok": true,
+      "detail": "view-clean"
+    },
+    {
+      "view": "big",
+      "ok": true,
+      "detail": "view-big"
+    },
+    {
+      "view": "nm",
+      "ok": true,
+      "detail": "view-nm"
+    },
+    {
+      "view": "bsod",
+      "ok": true,
+      "detail": "view-bsod"
+    },
+    {
+      "view": "audit",
+      "ok": true,
+      "detail": "view-audit"
+    },
+    {
+      "view": "sys",
+      "ok": true,
+      "detail": "view-sys"
+    },
+    {
+      "view": "share",
+      "ok": true,
+      "detail": "view-share"
+    },
+    {
+      "view": "users",
+      "ok": true,
+      "detail": "view-users"
+    },
+    {
+      "view": "cred",
+      "ok": true,
+      "detail": "view-cred"
+    },
+    {
+      "view": "snapshot",
+      "ok": true,
+      "detail": "view-snapshot"
+    },
+    {
+      "view": "power",
+      "ok": true,
+      "detail": "view-power"
+    },
+    {
+      "view": "quickaccess",
+      "ok": true,
+      "detail": "view-quickaccess"
+    },
+    {
+      "view": "startup",
+      "ok": true,
+      "detail": "view-startup"
+    },
+    {
+      "view": "cap",
+      "ok": true,
+      "detail": "view-cap"
+    },
+    {
+      "view": "crypt",
+      "ok": true,
+      "detail": "view-crypt"
+    },
+    {
+      "view": "settings",
+      "ok": true,
+      "detail": "view-settings"
+    }
+  ],
+  "controls": {
+    "nav": 17,
+    "qaMirror": true,
+    "qaSave": true,
+    "qaFolder": true,
+    "qaAuto": true,
+    "powerCards": true,
+    "capFilter": true,
+    "cryptSteps": true,
+    "ctxNav": false
+  },
+  "interact": {
+    "save": "D:\\Backup\\QuickAccess",
+    "open": {
+      "ok": true,
+      "dir": "D:\\Backup\\QuickAccess"
+    },
+    "openMs": 3496,
+    "qaStatusMs": 5886,
+    "powerStatusMs": 22,
+    "viewSwitch": [
+      {
+        "view": "users",
+        "ms": 87,
+        "ok": true
+      },
+      {
+        "view": "startup",
+        "ms": 6002,
+        "ok": true
+      },
+      {
+        "view": "cred",
+        "ms": 48,
+        "ok": true
+      }
+    ]
+  },
+  "exceptions": []
+}

@@ -1,0 +1,40 @@
+﻿✔ renderRowsHtml：多行任务生成多个 <tr> (0.3502ms)
+✔ summarize：仅列出非零状态，顺序固定 (0.274ms)
+✔ canCancel：仅 running 返回 true (0.2503ms)
+✔ sortTasks：按 startedAt 倒序，空值排最后且不修改入参 (0.8195ms)
+✔ sortTasks：支持其他字段、稳定排序、非法输入返回空数组 (0.304ms)
+✔ 非数组输入：所有入口返回空结果且不抛错 (0.2552ms)
+✔ prune：只保留最近 limit 条终态任务，最旧的先删 (2.0903ms)
+✔ prune：运行中的任务一律保留，终态任务里超出的才删除 (0.3378ms)
+✔ prune：未超出上限不删除；limit 非法时按 20 处理 (1.5196ms)
+✔ 失败任务链路：fail 写入错误码，视图模型显示「失败」+ 说明（A4-05） (0.9671ms)
+✔ cancellable：默认不可取消，setCancellable 之后才对界面开放（取消按钮只给能杀进程的任务） (0.3528ms)
+✔ create：返回运行中任务，字段齐全且 id 唯一递增 (2.8154ms)
+✔ create：类型为空时抛中文 TypeError (0.5261ms)
+✔ update：仅运行中任务可更新，进度限 0~100，未知 id 返回 null (0.5373ms)
+✔ finish：成功与失败两种结局，完成后不可再更新 (2.6443ms)
+✔ fail：写入中文错误信息，空错误用默认文案 (0.5114ms)
+✔ cancel / isCancelled：标记取消，重复取消与未知 id 返回 false (1.4578ms)
+✔ list：按创建时间倒序，返回快照不影响内部状态 (0.9601ms)
+✔ clearFinished：只清理终态任务并返回数量 (0.4288ms)
+✔ sha256Buffer：已知内容 "abc" 与空内容 (9.0435ms)
+✔ sha256File：小写 hex，且与 crypto 结果一致 (22.1002ms)
+✔ sha256File：文件不存在时抛中文错误 (0.9125ms)
+✔ verifyFile：校验成功，expected 大小写不敏感 (2.9307ms)
+✔ verifyFile：校验失败时返回 ok:false 与两端实际值 (1.9231ms)
+✔ verifyFile：expected 非法（非 64 位 hex）抛中文错误 (7.1973ms)
+✔ verifyFile：文件不存在时抛中文错误 (0.526ms)
+✔ pickShaAsset：命中包含目标版本的 .sha256 附件 (0.2608ms)
+✔ pickShaAsset：未命中时返回 null (0.2195ms)
+✔ parseShaFile：支持 "<hash>  <filename>" 格式（统一转小写） (0.4612ms)
+✔ parseShaFile：支持纯 hash 格式 (0.2843ms)
+✔ parseShaFile：内容非法时返回 null (0.1114ms)
+ℹ tests 286
+ℹ suites 0
+ℹ pass 286
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 27517.7535
+

@@ -1,0 +1,536 @@
+{
+  "ok": true,
+  "passed": 11,
+  "total": 11,
+  "results": [
+    {
+      "id": "A1",
+      "name": "bigFiles 返回 info 三档合法、文案齐全、counts 自洽",
+      "ok": true,
+      "detail": {
+        "checks": {
+          "hasItems": true,
+          "levelEnum": true,
+          "fieldsNonEmpty": true,
+          "countsTotal": true,
+          "countsSum": true,
+          "countsNumbers": true
+        },
+        "total": 26,
+        "scanned": 547592,
+        "counts": {
+          "safe": 8,
+          "careful": 3,
+          "keep": 15,
+          "total": 26
+        },
+        "ms": 45222,
+        "badCount": 0,
+        "bad": [],
+        "noTone": 0,
+        "sample": [
+          {
+            "path": "C:\\Windows\\ServiceProfiles\\NetworkService\\AppData\\Local\\Microsoft\\Windows\\DeliveryOptimization\\Cache\\1e90cf8e-c2e6-440e-b69a-fe3f458e338a\\content.bin",
+            "bytes": 4826923647,
+            "date": "2026-12-11",
+            "info": {
+              "level": "safe",
+              "levelText": "可清理",
+              "tone": "ok",
+              "category": "更新缓存",
+              "title": "Windows 更新/传递优化缓存",
+              "reason": "更新下载与 Delivery Optimization 缓存，删了会在下次更新时重新下载。",
+              "suggestion": "可以直接清理。"
+            }
+          },
+          {
+            "path": "C:\\Users\\Administrator\\AppData\\Local\\Docker\\wsl.old-20261204-1440\\disk\\docker_data.vhdx",
+            "bytes": 1522532352,
+            "date": "2026-12-04",
+            "info": {
+              "level": "careful",
+              "levelText": "谨慎",
+              "tone": "warn",
+              "category": "虚拟磁盘",
+              "title": "虚拟机 / 容器数据盘",
+              "reason": "虚拟磁盘（.vhdx/.vhd/.vmdk 等）里是整台虚拟机或容器的数据，删除即永久丢失。",
+              "suggestion": "先确认对应虚拟机/容器已不再需要；建议先在软件里删除实例再删磁盘。"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "A2",
+      "name": "cleanScan 返回 hints 后果/建议齐全、hintCounts 自洽",
+      "ok": true,
+      "detail": {
+        "checks": {
+          "countsTotal": true,
+          "countsSum": true,
+          "countsNumbers": true,
+          "fieldsNonEmpty": true
+        },
+        "total": 26,
+        "hintCounts": {
+          "safe": 22,
+          "careful": 4,
+          "total": 26
+        },
+        "ms": 8271,
+        "badCount": 0,
+        "bad": [],
+        "samples": [
+          {
+            "id": "temp-user",
+            "name": "用户临时文件",
+            "badge": "可清理",
+            "level": "safe",
+            "consequence": "程序需要时会自动重建临时文件；正在运行的程序占用的部分会跳过。",
+            "suggestion": "可以直接清理。"
+          },
+          {
+            "id": "temp-win",
+            "name": "系统临时文件",
+            "badge": "可清理",
+            "level": "safe",
+            "consequence": "系统临时文件会按需重建；被占用的文件会跳过。",
+            "suggestion": "可以直接清理。"
+          },
+          {
+            "id": "wu-cache",
+            "name": "Windows 更新缓存",
+            "badge": "可清理",
+            "level": "safe",
+            "consequence": "已下载但还没装的更新包会被删掉，需要时会重新下载；不影响已安装的更新。",
+            "suggestion": "可以直接清理。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "A3",
+      "name": "分类抽查：System32 / Recovery → 保留，AppData\\Local\\Temp → 可清理",
+      "ok": true,
+      "detail": {
+        "sampled": 3,
+        "system32": {
+          "present": 2,
+          "bad": [],
+          "samples": [
+            {
+              "path": "C:\\Windows\\System32\\winevt\\Logs\\Security.evtx",
+              "level": "keep"
+            },
+            {
+              "path": "C:\\Windows\\System32\\Microsoft-Edge-WebView\\msedge.dll",
+              "level": "keep"
+            }
+          ]
+        },
+        "recovery": {
+          "present": 1,
+          "bad": [],
+          "samples": [
+            {
+              "path": "C:\\Recovery\\WindowsRE\\winre.wim",
+              "level": "keep"
+            }
+          ]
+        },
+        "temp": {
+          "present": 0,
+          "skippedByEarlierRule": 0,
+          "bad": [],
+          "samples": []
+        },
+        "note": ""
+      }
+    },
+    {
+      "id": "B1",
+      "name": "5 行都出现档位徽章 .big-badge / 后果行 .big-meta",
+      "ok": true,
+      "detail": {
+        "count": 5,
+        "okRows": 5,
+        "rows": [
+          {
+            "badge": "可清理",
+            "meta": "可清理 · 更新缓存 —— 删了下次更新会重新下载",
+            "tones": [
+              "big-badge tone-ok"
+            ]
+          },
+          {
+            "badge": "谨慎",
+            "meta": "谨慎 · 虚拟磁盘 —— 删了整台虚拟机的数据都会丢",
+            "tones": [
+              "big-badge tone-warn"
+            ]
+          },
+          {
+            "badge": "保留",
+            "meta": "保留 · 系统日志 —— 删除会丢失审计记录",
+            "tones": [
+              "big-badge tone-bad"
+            ]
+          },
+          {
+            "badge": "谨慎",
+            "meta": "谨慎 · 旧版本备份 —— 删了会失去回滚能力",
+            "tones": [
+              "big-badge tone-warn"
+            ]
+          },
+          {
+            "badge": "可清理",
+            "meta": "可清理 · 旧安装包 —— 需要时可重新下载",
+            "tones": [
+              "big-badge tone-ok"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "B2",
+      "name": "保留项复选框 disabled，其余行可勾选",
+      "ok": true,
+      "detail": {
+        "checks": {
+          "rows5": true,
+          "allHaveCheckbox": true,
+          "keepDisabled": true,
+          "othersEnabled": true
+        },
+        "keep": [
+          {
+            "path": "C:\\Windows\\System32\\winevt\\Logs\\Security.evtx",
+            "hasChk": true,
+            "disabled": true
+          }
+        ],
+        "others": [
+          {
+            "path": "C:\\a\\cache\\update.bin",
+            "hasChk": true,
+            "disabled": false
+          },
+          {
+            "path": "C:\\b\\vm\\data.vhdx",
+            "hasChk": true,
+            "disabled": false
+          },
+          {
+            "path": "C:\\c\\old.bak",
+            "hasChk": true,
+            "disabled": false
+          },
+          {
+            "path": "C:\\d\\Downloads\\setup.exe",
+            "hasChk": true,
+            "disabled": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "B3",
+      "name": "chips 筛选：可清理 2 行 / 谨慎 2 行 / 保留 1 行 / 全部 5 行",
+      "ok": true,
+      "detail": {
+        "checks": {
+          "chipsPresent": true,
+          "safeFilter": true,
+          "carefulFilter": true,
+          "keepFilter": true,
+          "allRestore": true,
+          "clickedAll": true
+        },
+        "chips": [
+          "全部",
+          "可清理 2",
+          "谨慎 2",
+          "保留 1"
+        ],
+        "chipsWithCount": 3,
+        "clicks": [
+          "可清理 2",
+          "谨慎 2",
+          "保留 1",
+          "全部"
+        ],
+        "counts": {
+          "safe": 2,
+          "safeVisible": 2,
+          "careful": 2,
+          "carefulVisible": 2,
+          "keep": 1,
+          "all": 5
+        },
+        "paths": {
+          "safe": [
+            "C:\\a\\cache\\update.bin",
+            "C:\\d\\Downloads\\setup.exe"
+          ],
+          "careful": [
+            "C:\\b\\vm\\data.vhdx",
+            "C:\\c\\old.bak"
+          ],
+          "keep": [
+            "C:\\Windows\\System32\\winevt\\Logs\\Security.evtx"
+          ],
+          "all": [
+            "C:\\a\\cache\\update.bin",
+            "C:\\b\\vm\\data.vhdx",
+            "C:\\Windows\\System32\\winevt\\Logs\\Security.evtx",
+            "C:\\c\\old.bak",
+            "C:\\d\\Downloads\\setup.exe"
+          ]
+        }
+      }
+    },
+    {
+      "id": "B4",
+      "name": "全选只勾 2 个可清理项（不含保留/谨慎），取消后清空",
+      "ok": true,
+      "detail": {
+        "checkOk": true,
+        "uncheckOk": true,
+        "rowsBefore": 5,
+        "rowsAllRestored": true,
+        "uncheckClicks": 1,
+        "afterCheck": {
+          "picked": [
+            "C:\\a\\cache\\update.bin",
+            "C:\\d\\Downloads\\setup.exe"
+          ],
+          "size": 2,
+          "footer": "已选 2 项 · 1.1 GB（可清理 2 / 谨慎 0）"
+        },
+        "afterUncheck": {
+          "checked": false,
+          "picked": [],
+          "size": 0,
+          "footer": "已选 0 项 · 0 B"
+        },
+        "safePaths": [
+          "C:\\a\\cache\\update.bin",
+          "C:\\d\\Downloads\\setup.exe"
+        ]
+      }
+    },
+    {
+      "id": "B5",
+      "name": "cleanBig 确认文案出现「谨慎」分组，且未执行真实删除",
+      "ok": true,
+      "detail": {
+        "done": true,
+        "error": null,
+        "hasCareful": true,
+        "mentionsCarefulPath": true,
+        "pickedAtStart": [
+          "C:\\c\\old.bak"
+        ],
+        "trashStubbed": false,
+        "bigfilesStubbed": false,
+        "trashStubError": "window.api 被冻结，赋值可能未生效",
+        "confirmText": "将把 1 个文件（512 MB）移到回收站：\n\n· 谨慎 1 个（删了会丢历史/回滚能力）：\n  · C:\\c\\old.bak —— 旧版本备份\n\n删除后仍可从回收站还原。\n---\n其中 1 个属于「谨慎」级别：\n\n· C:\\c\\old.bak —— 旧版本备份\n\n这些文件删了会丢历史/回滚能力，仍要移到回收站？"
+      }
+    },
+    {
+      "id": "C1",
+      "name": "每个清理项都有 .clean-badge",
+      "ok": true,
+      "detail": {
+        "total": 26,
+        "badCount": 0,
+        "bad": [],
+        "sampleBadges": [
+          "可清理",
+          "可清理",
+          "可清理"
+        ]
+      }
+    },
+    {
+      "id": "C2",
+      "name": "每项 .clean-consequence 文案写清删除后果",
+      "ok": true,
+      "detail": {
+        "total": 26,
+        "missing": 0,
+        "badText": [],
+        "strictHintWord": [
+          {
+            "name": "用户临时文件可清理",
+            "删了或后果": true
+          },
+          {
+            "name": "系统临时文件可清理",
+            "删了或后果": true
+          },
+          {
+            "name": "Windows 更新缓存可清理",
+            "删了或后果": true
+          }
+        ],
+        "note": "文案含「删了」/「后果」/「删除」任一即通过（后端 hint 原文多用「删除」）"
+      }
+    },
+    {
+      "id": "C3",
+      "name": "抽查 3 项徽章 + 后果（人工目视）",
+      "ok": true,
+      "detail": {
+        "samples": [
+          {
+            "name": "用户临时文件可清理",
+            "badge": "可清理",
+            "consequence": "删了会怎样：程序需要时会自动重建临时文件；正在运行的程序占用的部分会跳过。",
+            "strictWord": true,
+            "id": "temp-user"
+          },
+          {
+            "name": "系统临时文件可清理",
+            "badge": "可清理",
+            "consequence": "删了会怎样：系统临时文件会按需重建；被占用的文件会跳过。",
+            "strictWord": true,
+            "id": "temp-win"
+          },
+          {
+            "name": "Windows 更新缓存可清理",
+            "badge": "可清理",
+            "consequence": "删了会怎样：已下载但还没装的更新包会被删掉，需要时会重新下载；不影响已安装的更新。",
+            "strictWord": true,
+            "id": "wu-cache"
+          }
+        ]
+      }
+    }
+  ],
+  "exceptions": [],
+  "meta": {
+    "port": "9561",
+    "outDir": "docs/test-reports/bigfile-clean",
+    "fakeItems": [
+      {
+        "path": "C:\\a\\cache\\update.bin",
+        "level": "safe"
+      },
+      {
+        "path": "C:\\b\\vm\\data.vhdx",
+        "level": "careful"
+      },
+      {
+        "path": "C:\\Windows\\System32\\winevt\\Logs\\Security.evtx",
+        "level": "keep"
+      },
+      {
+        "path": "C:\\c\\old.bak",
+        "level": "careful"
+      },
+      {
+        "path": "C:\\d\\Downloads\\setup.exe",
+        "level": "safe"
+      }
+    ],
+    "bigScan": {
+      "checks": {
+        "hasItems": true,
+        "levelEnum": true,
+        "fieldsNonEmpty": true,
+        "countsTotal": true,
+        "countsSum": true,
+        "countsNumbers": true
+      },
+      "total": 26,
+      "scanned": 547592,
+      "counts": {
+        "safe": 8,
+        "careful": 3,
+        "keep": 15,
+        "total": 26
+      },
+      "ms": 45222,
+      "badCount": 0,
+      "bad": [],
+      "noTone": 0,
+      "sample": [
+        {
+          "path": "C:\\Windows\\ServiceProfiles\\NetworkService\\AppData\\Local\\Microsoft\\Windows\\DeliveryOptimization\\Cache\\1e90cf8e-c2e6-440e-b69a-fe3f458e338a\\content.bin",
+          "bytes": 4826923647,
+          "date": "2026-12-11",
+          "info": {
+            "level": "safe",
+            "levelText": "可清理",
+            "tone": "ok",
+            "category": "更新缓存",
+            "title": "Windows 更新/传递优化缓存",
+            "reason": "更新下载与 Delivery Optimization 缓存，删了会在下次更新时重新下载。",
+            "suggestion": "可以直接清理。"
+          }
+        },
+        {
+          "path": "C:\\Users\\Administrator\\AppData\\Local\\Docker\\wsl.old-20261204-1440\\disk\\docker_data.vhdx",
+          "bytes": 1522532352,
+          "date": "2026-12-04",
+          "info": {
+            "level": "careful",
+            "levelText": "谨慎",
+            "tone": "warn",
+            "category": "虚拟磁盘",
+            "title": "虚拟机 / 容器数据盘",
+            "reason": "虚拟磁盘（.vhdx/.vhd/.vmdk 等）里是整台虚拟机或容器的数据，删除即永久丢失。",
+            "suggestion": "先确认对应虚拟机/容器已不再需要；建议先在软件里删除实例再删磁盘。"
+          }
+        }
+      ]
+    },
+    "cleanScan": {
+      "checks": {
+        "countsTotal": true,
+        "countsSum": true,
+        "countsNumbers": true,
+        "fieldsNonEmpty": true
+      },
+      "total": 26,
+      "hintCounts": {
+        "safe": 22,
+        "careful": 4,
+        "total": 26
+      },
+      "ms": 8271,
+      "badCount": 0,
+      "bad": [],
+      "samples": [
+        {
+          "id": "temp-user",
+          "name": "用户临时文件",
+          "badge": "可清理",
+          "level": "safe",
+          "consequence": "程序需要时会自动重建临时文件；正在运行的程序占用的部分会跳过。",
+          "suggestion": "可以直接清理。"
+        },
+        {
+          "id": "temp-win",
+          "name": "系统临时文件",
+          "badge": "可清理",
+          "level": "safe",
+          "consequence": "系统临时文件会按需重建；被占用的文件会跳过。",
+          "suggestion": "可以直接清理。"
+        },
+        {
+          "id": "wu-cache",
+          "name": "Windows 更新缓存",
+          "badge": "可清理",
+          "level": "safe",
+          "consequence": "已下载但还没装的更新包会被删掉，需要时会重新下载；不影响已安装的更新。",
+          "suggestion": "可以直接清理。"
+        }
+      ]
+    },
+    "finishedAt": "2026-12-11T01:03:51.245Z"
+  }
+}

@@ -284,13 +284,32 @@ function visibleCleanItems() {
   return state.settings.showAdvanced ? items : items.filter(i => i.safety !== 'careful');
 }
 
+/** 顶部汇总里的「其中谨慎 N 项」：优先用后端 hintCounts，缺失时按列表 hints / safety 统计。 */
+function cleanCarefulCount(items) {
+  const hinted = items.filter(i => i && i.hints && typeof i.hints === 'object');
+  const hc = state.clean && state.clean.hintCounts;
+  // hintCounts 覆盖全部扫描项；只有列表没被人为隐藏谨慎项时才直接采信
+  if (state.settings.showAdvanced && hc && Number.isFinite(Number(hc.careful))) {
+    return Number(hc.careful);
+  }
+  if (hinted.length) return hinted.filter(i => i.hints.level === 'careful').length;
+  return items.filter(i => i && i.safety === 'careful').length;
+}
+
+function cleanSummaryText(items, unknownTip) {
+  const careful = cleanCarefulCount(items);
+  return `共 ${items.length} 项可清理${unknownTip ? `（${unknownTip}）` : ''}`
+    + (careful ? ` · 其中谨慎 ${careful} 项` : '')
+    + ' · 勾选后点击「立即清理」';
+}
+
 function renderClean() {
   const items = visibleCleanItems();
   const total = items.reduce((s, i) => s + (i.bytes || 0), 0);
   const unknownCount = items.filter(i => i.unknown).length;
   $('cleanTotalSize').textContent = fmtSize(total);
   $('cleanMeta').textContent = items.length
-    ? `共 ${items.length} 项可清理${unknownCount ? `（其中 ${unknownCount} 项按实际释放计算）` : ''} · 勾选后点击「立即清理」`
+    ? cleanSummaryText(items, unknownCount ? `其中 ${unknownCount} 项按实际释放计算` : '')
     : '未发现可清理的项目，磁盘很干净';
 
   const list = $('cleanList');
@@ -314,20 +333,38 @@ function renderClean() {
     cb.checked = false;   // 清理是永久删除：默认一个都不勾，必须用户主动选
     cb.addEventListener('change', updateCleanFooter);
 
+    const hints = it.hints && typeof it.hints === 'object' ? it.hints : null;
+
     const mid = document.createElement('div');
     const nm = document.createElement('div');
     nm.className = 'ci-name';
     nm.textContent = it.name;
-    if (it.safety === 'careful') {
+    if (hints && hints.levelText) {
+      // 档位徽章：可清理 = 绿、谨慎 = 橙
+      const badge = document.createElement('span');
+      badge.className = 'clean-badge ' + (hints.level === 'careful' ? 'tone-warn' : 'tone-ok');
+      badge.textContent = hints.levelText;
+      nm.append(badge);
+    } else if (it.safety === 'careful') {
+      // 老数据没有 hints：保持原来的「谨慎」标签
       const tag = document.createElement('span');
       tag.className = 'tag-careful';
       tag.textContent = '谨慎';
       nm.append(tag);
     }
     const note = document.createElement('div');
-    note.className = 'ci-note';
-    note.textContent = it.note || '';
+    note.className = 'ci-note clean-consequence';
+    // 有 hints 时说明行改成「删了会怎样」，原始 note 移到整行 title
+    note.textContent = hints && hints.consequence
+      ? `删了会怎样：${hints.consequence}`
+      : (it.note || '');
     mid.append(nm, note);
+
+    // 原始说明 + 建议动作放 title（hover 可见，不占行高）
+    const tips = [];
+    if (it.note) tips.push(it.note);
+    if (hints && hints.suggestion) tips.push('建议：' + hints.suggestion);
+    if (tips.length) el.title = tips.join('\n');
 
     const size = document.createElement('div');
     size.className = 'ci-size';
@@ -347,6 +384,7 @@ function renderClean() {
 
     el.append(cb, mid, size);
     el.dataset.id = it.id;
+    el.dataset.name = it.name == null ? '' : String(it.name);
     el.dataset.bytes = String(it.bytes || 0);
     el.dataset.unknown = it.unknown ? '1' : '0';
     el.dataset.safety = it.safety;
@@ -412,7 +450,7 @@ function renderCleanTotals() {
   const unknownCount = items.filter(i => i.unknown).length;
   $('cleanTotalSize').textContent = fmtSize(total);
   $('cleanMeta').textContent = items.length
-    ? `共 ${items.length} 项可清理${unknownCount ? `（其中 ${unknownCount} 项待估算）` : ''} · 勾选后点击「立即清理」`
+    ? cleanSummaryText(items, unknownCount ? `其中 ${unknownCount} 项待估算` : '')
     : '未发现可清理的项目，磁盘很干净';
   updateCleanFooter();
 }
@@ -421,6 +459,20 @@ function selectedCleanItems() {
   return Array.from(document.querySelectorAll('#cleanList .clean-item'))
     .filter(el => el.querySelector('input[type="checkbox"]').checked)
     .map(el => ({ id: el.dataset.id, bytes: Number(el.dataset.bytes) }));
+}
+
+/** 确认框里的项目名：优先用 dataset.name，避免把名称行里的档位徽章带进文案。 */
+function cleanItemLabel(id, fallback) {
+  const el = document.querySelector(`#cleanList .clean-item[data-id="${id}"]`);
+  if (!el) return fallback;
+  return el.dataset.name || el.querySelector('.ci-name').textContent.replace('谨慎', '');
+}
+
+/** 按 id 取清理项的安全提示（供确认框补充“删了会怎样”）。 */
+function cleanItemHints(id) {
+  const items = (state.clean && state.clean.items) || [];
+  const it = items.find(x => x && x.id === id);
+  return it && it.hints && typeof it.hints === 'object' ? it.hints : null;
 }
 
 function updateCleanFooter() {
@@ -507,9 +559,13 @@ async function doClean() {
   const RISKY = ['winsxs', 'drivers', 'restorepoints', 'windows-old', 'hiberfil', 'user-profiles'];
   const risky = sel.filter(s => RISKY.includes(s.id));
   if (risky.length) {
+    // 文案补充「删了会怎样」；确认流程本身不变
     const names = risky.map(s => {
-      const el = document.querySelector(`#cleanList .clean-item[data-id="${s.id}"]`);
-      return el ? el.querySelector('.ci-name').textContent.replace('谨慎', '') : s.id;
+      const label = cleanItemLabel(s.id, s.id);
+      const hints = cleanItemHints(s.id);
+      return hints && hints.consequence
+        ? `${label}\n   删了会怎样：${hints.consequence}`
+        : label;
     });
     const okRisk = window.confirm(
       `以下项目会修改或关闭系统功能，执行后无法自动恢复：\n\n· ${names.join('\n· ')}\n\n确定继续？`
@@ -518,10 +574,7 @@ async function doClean() {
   }
 
   if (state.settings.confirmClean) {
-    const names = sel.map(s => {
-      const el = document.querySelector(`#cleanList .clean-item[data-id="${s.id}"]`);
-      return el ? el.querySelector('.ci-name').textContent.replace('谨慎', '') : s.id;
-    });
+    const names = sel.map(s => cleanItemLabel(s.id, s.id));
     const ok = window.confirm(`即将清理以下项目，此操作不可撤销：\n\n· ${names.join('\n· ')}\n\n确定继续？`);
     if (!ok) return;
   }
@@ -978,9 +1031,17 @@ function bindEvents() {
     const on = e.target.checked;
     const ctrl = useWidgets() ? tableState.big : null;
     if (ctrl) {
-      // 勾选：选中当前筛选结果；取消：清空全部选择（含被筛选隐藏的项），避免残留不可见选中
-      if (on) ctrl.selectAll(true);
-      else ctrl.clearSelection();
+      // 勾选：只选当前筛选结果里的「可清理」项（谨慎/保留不自动勾）；
+      // 取消：清空全部选择（含被筛选隐藏的项），避免残留不可见选中
+      if (on) {
+        const safeRows = ctrl.getMatchedRows().filter((it) => {
+          const lv = bigLevelOf(it);
+          return !lv || lv === 'safe';
+        });
+        ctrl.setSelected(safeRows, true);
+      } else {
+        ctrl.clearSelection();
+      }
       return;
     }
     bigPicked.clear();
@@ -1185,6 +1246,178 @@ let bigPicked = new Set();
 
 const BIG_HINT_DEFAULT = '扫描磁盘上体积最大的文件；勾选后「移到回收站」，可随时还原';
 
+/* ---- 档位标签 / 筛选（后端 info 缺失时整体降级为旧显示） ---- */
+const BIG_TONES = { safe: 'tone-ok', careful: 'tone-warn', keep: 'tone-bad' };
+const BIG_FILTERS = [
+  { key: 'all', label: '全部' },
+  { key: 'safe', label: '可清理' },
+  { key: 'careful', label: '谨慎' },
+  { key: 'keep', label: '保留' }
+];
+let bigCounts = { safe: 0, careful: 0, keep: 0, total: 0 };
+let bigFilterLevel = 'all';
+let bigKeepWarned = false;
+let bigChipsEl = null;
+
+/** 一条大文件的档位；老数据没有 info 时返回空串（调用方按“无档位”处理）。 */
+function bigLevelOf(it) {
+  const info = it && it.info;
+  return info && typeof info.level === 'string' ? info.level : '';
+}
+
+/** 从 info.reason 里挑最像“删了会怎样”的分句；过长就截断，完整内容在 title 里。 */
+function bigWhyText(info) {
+  const reason = info && typeof info.reason === 'string' ? info.reason.trim() : '';
+  if (!reason) {
+    return info && typeof info.suggestion === 'string' ? info.suggestion.trim() : '';
+  }
+  const marks = ['删', '丢', '无法', '失效', '不再', '重建', '重新', '损坏', '不可', '只在'];
+  const sentences = reason.split(/[。！!；;]/).map((s) => s.trim()).filter(Boolean);
+  for (const sentence of sentences) {
+    const clauses = sentence.split(/[，,]/).map((s) => s.trim()).filter(Boolean);
+    const hit = clauses.find((c) => marks.some((k) => c.includes(k)));
+    if (hit) return hit.length > 80 ? hit.slice(0, 79) + '…' : hit;
+  }
+  const first = sentences[0] || reason;
+  return first.length > 80 ? first.slice(0, 79) + '…' : first;
+}
+
+/** 完整说明（title）：标题 + 原因 + 建议。 */
+function bigInfoTitle(info) {
+  if (!info || typeof info !== 'object') return '';
+  const lines = [];
+  if (info.title) lines.push(String(info.title));
+  if (info.reason) lines.push(String(info.reason));
+  if (info.suggestion) lines.push('建议：' + info.suggestion);
+  return lines.join('\n');
+}
+
+/** 路径单元格第二行：色点 + 档位 + 分类 + 一句话后果；没有 info 返回 null。 */
+function bigMetaNode(it) {
+  const info = it && it.info;
+  if (!info || typeof info !== 'object') return null;
+  const level = bigLevelOf(it);
+  const levelText = typeof info.levelText === 'string' && info.levelText ? info.levelText : '';
+  if (!level && !levelText) return null;
+  const tone = BIG_TONES[level]
+    || (info.tone === 'warn' ? 'tone-warn' : info.tone === 'bad' ? 'tone-bad' : 'tone-ok');
+
+  const meta = document.createElement('div');
+  meta.className = 'big-meta';
+
+  const badge = document.createElement('span');
+  badge.className = 'big-badge ' + tone;
+  badge.textContent = levelText || level;
+  meta.appendChild(badge);
+
+  if (typeof info.category === 'string' && info.category) {
+    meta.appendChild(document.createTextNode(' · ' + info.category));
+  }
+  const why = bigWhyText(info);
+  if (why) meta.appendChild(document.createTextNode(' —— ' + why));
+
+  meta.title = bigInfoTitle(info);
+  return meta;
+}
+
+/** 扫描结果里是否存在档位信息（决定是否显示筛选 chips）。 */
+function bigHasLevels() {
+  if (bigItems.some((it) => !!bigLevelOf(it))) return true;
+  return bigCounts.total > 0
+    && (bigCounts.safe + bigCounts.careful + bigCounts.keep) > 0;
+}
+
+function bigLocalCounts() {
+  const c = { safe: 0, careful: 0, keep: 0, total: bigItems.length };
+  bigItems.forEach((it) => {
+    const lv = bigLevelOf(it);
+    if (c[lv] !== undefined) c[lv] += 1;
+  });
+  return c;
+}
+
+/** 计数优先用后端 counts，非法/缺失时按本地 info 统计。 */
+function setBigCounts(counts) {
+  const src = counts && typeof counts === 'object' ? counts : null;
+  const local = bigLocalCounts();
+  if (src && ['safe', 'careful', 'keep'].every((k) => Number.isFinite(Number(src[k])))) {
+    bigCounts = {
+      safe: Number(src.safe),
+      careful: Number(src.careful),
+      keep: Number(src.keep),
+      total: Number.isFinite(Number(src.total)) ? Number(src.total) : local.total
+    };
+  } else {
+    bigCounts = local;
+  }
+}
+
+/** 筛选 chips 容器（插在组件筛选框下方；index.html 不新增节点）。 */
+function ensureBigChips() {
+  if (bigChipsEl && bigChipsEl.isConnected) return bigChipsEl;
+  const box = document.createElement('div');
+  box.className = 'big-chips';
+  BIG_FILTERS.forEach((lv) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'big-chip';
+    btn.dataset.level = lv.key;
+    btn.addEventListener('click', () => {
+      if (bigFilterLevel === lv.key) return;
+      bigFilterLevel = lv.key;
+      applyBigFilter();
+    });
+    box.appendChild(btn);
+  });
+  bigChipsEl = box;
+
+  const ctrl = tableState.big;
+  const anchor = ctrl && ctrl.elements ? (ctrl.elements.toolbar || ctrl.elements.head) : null;
+  const table = $('bigTable');
+  if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(box, anchor.nextSibling);
+  else if (table) table.insertBefore(box, table.firstChild);
+  box.hidden = true;
+  return box;
+}
+
+function updateBigChips() {
+  const box = ensureBigChips();
+  BIG_FILTERS.forEach((lv) => {
+    const btn = box.querySelector('.big-chip[data-level="' + lv.key + '"]');
+    if (!btn) return;
+    const n = lv.key === 'all' ? bigCounts.total : (bigCounts[lv.key] || 0);
+    btn.textContent = lv.key === 'all' ? '全部' : lv.label + ' ' + n;
+    const on = bigFilterLevel === lv.key;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    btn.title = lv.key === 'all'
+      ? '显示全部文件'
+      : '只看「' + lv.label + '」的文件（' + n + ' 个）';
+  });
+}
+
+function setBigChipsVisible(on) {
+  const box = ensureBigChips();
+  box.hidden = !on;
+}
+
+/** 按当前档位把过滤后的数组交给组件；bigItems 始终保留完整列表。 */
+function applyBigFilter() {
+  const ctrl = useWidgets() ? tableState.big : null;
+  if (!ctrl) return;
+  updateBigChips();
+  const rows = bigFilterLevel === 'all'
+    ? bigItems
+    : bigItems.filter((it) => bigLevelOf(it) === bigFilterLevel);
+  if (!rows.length) {
+    ctrl.setEmptyText(bigFilterLevel === 'all'
+      ? (bigItems.length ? '暂无数据' : '没有找到符合条件的文件')
+      : '当前档位没有文件，切到「全部」查看');
+  }
+  ctrl.setRows(rows);
+  updateBigFooter();
+}
+
 async function initBigView() {
   if (bigInited) return;
   bigInited = true;
@@ -1214,10 +1447,18 @@ const BIG_COLUMNS = [
   {
     key: 'path', label: '路径', type: 'string', sortable: true,
     render: (it) => {
-      const d = cellDiv('big-path');
-      d.textContent = it.path;
-      d.title = it.path;
-      return d;
+      const cell = cellDiv('big-path-cell');
+      const p = cellDiv('big-path');
+      p.textContent = it.path;
+      p.title = it.path;
+      cell.appendChild(p);
+      // 档位 + 一句话后果（后端没给 info 时只保留原来的路径行）
+      const meta = bigMetaNode(it);
+      if (meta) {
+        cell.title = bigInfoTitle(it.info);
+        cell.appendChild(meta);
+      }
+      return cell;
     }
   },
   {
@@ -1255,9 +1496,16 @@ function ensureBigTable() {
     headClass: 'big-thead',
     emptyText: '选择条件后点击「开始扫描」',
     filter: { placeholder: '筛选路径 / 大小 / 时间' },
-    selectable: { keyOf: (it) => it.path },
+    selectable: {
+      keyOf: (it) => it.path,
+      // 保留（keep）级别禁止勾选：组件会自动禁用复选框并拒绝 toggle
+      isSelectable: (it) => !(it && it.info && it.info.level === 'keep')
+    },
     onSelectionChange: (keys) => { bigPicked = new Set(keys); updateBigFooter(); },
-    searchText: (it) => [it.path, fmtSize(it.bytes), it.bytes, it.date].join(' ')
+    searchText: (it) => [
+      it.path, fmtSize(it.bytes), it.bytes, it.date,
+      it.info && it.info.levelText, it.info && it.info.category, it.info && it.info.reason
+    ].join(' ')
   });
   return tableState.big;
 }
@@ -1267,30 +1515,37 @@ function bigShowMessage(text) {
   const ctrl = ensureBigTable();
   bigItems = [];
   bigPicked = new Set();
+  bigFilterLevel = 'all';
+  bigCounts = { safe: 0, careful: 0, keep: 0, total: 0 };
   if (ctrl) {
     ctrl.clearSelection();
     ctrl.setRows([]);
     ctrl.setEmptyText(text);
+    // 加载 / 空态保持原样：没有档位数据时不显示筛选 chips
+    setBigChipsVisible(false);
   } else {
     $('bigList').innerHTML = '<div class="empty-tip">' + text + '</div>';
   }
   updateBigFooter();
 }
 
-function renderBigRows(items, aborted, scanned) {
-  bigItems = items || [];
+function renderBigRows(items, aborted, scanned, counts) {
+  bigItems = Array.isArray(items) ? items : [];
   bigPicked = new Set();
+  bigFilterLevel = 'all';
+  setBigCounts(counts);
 
   if (useWidgets()) {
     const ctrl = ensureBigTable();
     if (ctrl) {
       ctrl.clearSelection();
       ctrl.setEmptyText(bigItems.length ? '暂无数据' : '没有找到符合条件的文件');
-      ctrl.setRows(bigItems);
+      updateBigChips();
+      setBigChipsVisible(bigHasLevels());
+      applyBigFilter();
       $('bigHint').textContent = aborted
         ? `扫描达到时间上限（已扫描 ${scanned} 个文件），结果可能不完整；可缩小范围重试`
         : BIG_HINT_DEFAULT;
-      updateBigFooter();
       return;
     }
   }
@@ -1360,21 +1615,43 @@ function renderBigRows(items, aborted, scanned) {
 function updateBigFooter() {
   const picked = bigItems.filter(it => bigPicked.has(it.path));
   const bytes = picked.reduce((s, it) => s + (it.bytes || 0), 0);
-  $('bigSelected').textContent = `已选 ${picked.length} 项 · ${fmtSize(bytes)}`;
-  $('btnBigClean').disabled = picked.length === 0;
+  const safePick = picked.filter(it => bigLevelOf(it) === 'safe').length;
+  const carefulPick = picked.filter(it => bigLevelOf(it) === 'careful').length;
+  const keepPick = picked.filter(it => bigLevelOf(it) === 'keep').length;
+  const hasLevels = picked.some(it => !!bigLevelOf(it));
+
+  $('bigSelected').textContent = `已选 ${picked.length} 项 · ${fmtSize(bytes)}`
+    + (hasLevels ? `（可清理 ${safePick} / 谨慎 ${carefulPick}）` : '');
+  // keep 理论上勾不上（selectable 已禁用）；万一脏数据里出现，置灰并提示
+  $('btnBigClean').disabled = picked.length === 0 || keepPick > 0;
+  if (keepPick > 0) {
+    if (!bigKeepWarned) {
+      bigKeepWarned = true;
+      toast('所选包含「保留」级别文件，不建议删除，已取消操作', 'err');
+    }
+  } else {
+    bigKeepWarned = false;
+  }
 
   // 全选三态以“当前筛选结果”为准（组件模式下），否则选中项与界面所见不一致
   const ctrl = useWidgets() ? tableState.big : null;
   const all = $('bigChkAll');
   if (ctrl) {
     const matched = ctrl.getMatchedRows();
-    const matchedPicked = matched.filter(it => bigPicked.has(it.path));
-    all.disabled = matched.length === 0;
-    all.checked = matched.length > 0 && matchedPicked.length === matched.length;
+    // 保留项不可勾选、谨慎项不自动勾选：全选只作用于「可清理」项
+    const safeMatched = matched.filter((it) => {
+      const lv = bigLevelOf(it);
+      return !(it && it.info && it.info.level === 'keep') && (!lv || lv === 'safe');
+    });
+    const safePicked = safeMatched.filter(it => bigPicked.has(it.path));
+    all.disabled = safeMatched.length === 0;
+    all.checked = safeMatched.length > 0 && safePicked.length === safeMatched.length;
     all.indeterminate = !all.checked && bigPicked.size > 0;
-    all.title = all.indeterminate && matchedPicked.length === 0
-      ? '筛选结果之外还有已选项；取消勾选会清空全部选择'
-      : '全选 / 取消全选当前筛选结果';
+    all.title = safeMatched.length === 0
+      ? '当前列表没有可勾选的文件（保留项不可勾选）'
+      : (all.indeterminate && safePicked.length === 0
+        ? '筛选结果之外还有已选项；取消勾选会清空全部选择'
+        : '勾选当前筛选结果里的「可清理」项');
     return;
   }
   all.disabled = bigItems.length === 0;
@@ -1382,15 +1659,45 @@ function updateBigFooter() {
   all.indeterminate = picked.length > 0 && picked.length < bigItems.length;
 }
 
+/** 确认框里按档位分组的路径清单。 */
+function bigConfirmGroup(list, head, withCategory) {
+  if (!list.length) return '';
+  const lines = list.slice(0, 5).map((it) => {
+    const cat = withCategory && it.info && it.info.category ? ` —— ${it.info.category}` : '';
+    return '  · ' + it.path + cat;
+  });
+  if (list.length > 5) lines.push(`  … 另有 ${list.length - 5} 个`);
+  return `\n\n· ${head}：\n` + lines.join('\n');
+}
+
 async function cleanBig() {
   const picked = bigItems.filter(it => bigPicked.has(it.path));
   if (!picked.length) return;
   const bytes = picked.reduce((s, it) => s + (it.bytes || 0), 0);
-  const sample = picked.slice(0, 5).map(it => '· ' + it.path).join('\n');
-  const more = picked.length > 5 ? `\n… 另有 ${picked.length - 5} 个` : '';
+  const safe = picked.filter(it => bigLevelOf(it) !== 'careful' && bigLevelOf(it) !== 'keep');
+  const careful = picked.filter(it => bigLevelOf(it) === 'careful');
+  const keep = picked.filter(it => bigLevelOf(it) === 'keep');
+
   // 一次最多提交 300 个（后端限制），超出要明说，不能静默截断
-  const truncated = picked.length > 300 ? `\n\n注意：单次最多提交 300 个，本次只会处理前 300 个。` : '';
-  if (!window.confirm(`把 ${picked.length} 个文件（${fmtSize(bytes)}）移到回收站？\n\n${sample}${more}${truncated}\n\n删除后仍可从回收站还原。`)) return;
+  const truncated = picked.length > 300 ? '\n\n注意：单次最多提交 300 个，本次只会处理前 300 个。' : '';
+  let msg = `将把 ${picked.length} 个文件（${fmtSize(bytes)}）移到回收站：`;
+  msg += bigConfirmGroup(safe, `可清理 ${safe.length} 个`, false);
+  msg += bigConfirmGroup(careful, `谨慎 ${careful.length} 个（删了会丢历史/回滚能力）`, true);
+  msg += bigConfirmGroup(keep, `保留 ${keep.length} 个（不建议删除）`, true);
+  msg += truncated + '\n\n删除后仍可从回收站还原。';
+
+  if (!window.confirm(msg)) return;
+
+  // 谨慎级别再确认一次：这些删了会丢历史 / 回滚能力
+  if (careful.length) {
+    const lines = careful.slice(0, 5).map((it) => {
+      const cat = it.info && it.info.category ? ` —— ${it.info.category}` : '';
+      return '· ' + it.path + cat;
+    });
+    if (careful.length > 5) lines.push(`… 另有 ${careful.length - 5} 个`);
+    if (!window.confirm(`其中 ${careful.length} 个属于「谨慎」级别：\n\n${lines.join('\n')}\n\n这些文件删了会丢历史/回滚能力，仍要移到回收站？`)) return;
+  }
+
   if (!(await consentGate('删除大文件'))) return;
   $('btnBigClean').disabled = true;
   toast('正在移到回收站…');
@@ -1433,7 +1740,7 @@ async function scanBig() {
       return;
     }
     $('bigText').textContent = `已扫描 ${res.scanned} 个文件，命中 ${res.items.length} 个`;
-    renderBigRows(res.items, res.aborted, res.scanned);
+    renderBigRows(res.items, res.aborted, res.scanned, res.counts);
   } catch (e) {
     toast('扫描异常：' + e.message, 'err');
   } finally {

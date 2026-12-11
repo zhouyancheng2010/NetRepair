@@ -1008,3 +1008,74 @@ label.inline { display: flex; align-items: center; gap: 4px; }
 .big-thead .tw-sortable:hover, .big-thead .sorted { color: #1a72d0; }
 .big-thead .act-col { text-align: right; }
 .big-table .tw-pager { border-top: none; background: transparent; padding: 4px 2px 0; }
+
+/* ================= 大文件：档位标签 / 筛选 chips / 保留行 ================= */
+/* 档位筛选：筛在关键词框下面一行，不占列表高度 */
+.big-chips {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 0 2px 8px; flex-shrink: 0;
+}
+.big-chips[hidden] { display: none; }
+
+.big-chip {
+  font-family: inherit; font-size: 11.5px; line-height: 1;
+  padding: 6px 13px; border-radius: 999px;
+  border: 1px solid var(--stroke-strong); background: var(--card);
+  color: var(--text-dim); cursor: pointer;
+  transition: color .16s, background .16s, border-color .16s;
+}
+.big-chip:hover { color: var(--text); border-color: var(--accent); }
+.big-chip.active {
+  color: var(--accent); background: var(--accent-soft);
+  border-color: var(--accent); font-weight: 600;
+}
+.big-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* 路径单元格：路径一行 + 档位/后果一行，行高不塌 */
+.big-path-cell { display: flex; flex-direction: column; gap: 1px; min-width: 0; line-height: 1.35; }
+.big-path-cell .big-path { line-height: 1.35; }
+
+.big-meta {
+  font-size: 11px; line-height: 1.35; color: var(--text-faint);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  direction: ltr; text-align: left;
+}
+/* 档位徽章：色点用现有语义色（--ok / --warn / --err），文字保持灰色 */
+.big-badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-weight: 600; color: var(--text-dim); vertical-align: -1px;
+}
+.big-badge::before {
+  content: ''; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--text-faint); flex: none;
+}
+.big-badge.tone-ok::before { background: var(--ok); }
+.big-badge.tone-warn::before { background: var(--warn); }
+.big-badge.tone-bad::before { background: var(--err); }
+
+/* 保留（不可勾选）行：只弱化内容，不连「打开位置」按钮一起变淡 */
+.tw-no-pick .tw-chk,
+.tw-no-pick .big-path-cell,
+.tw-no-pick .big-size,
+.tw-no-pick .big-date { opacity: .55; }
+.tw-no-pick .tw-chk { cursor: not-allowed; }
+
+/* ================= 垃圾清理：档位徽章 / 后果说明 ================= */
+.clean-item .clean-badge {
+  display: inline-flex; align-items: center; flex: none;
+  font-size: 9.5px; font-weight: 600; line-height: 1.7;
+  padding: 0 6px; border-radius: 5px;
+  border: 1px solid currentColor;
+}
+/* 浅色主题用文件里已有的深绿 / 深橙，保证小字号对比度 */
+.clean-item .clean-badge.tone-ok { color: #0d8a5f; background: #eafaf2; border-color: #b9ecd6; }
+.clean-item .clean-badge.tone-warn { color: #b45309; background: #fff7e6; border-color: #fde68a; }
+/* 深色主题改回语义色变量，不写死浅底 */
+html[data-theme="dark"] .clean-item .clean-badge.tone-ok {
+  color: var(--ok); background: transparent; border-color: var(--ok);
+}
+html[data-theme="dark"] .clean-item .clean-badge.tone-warn {
+  color: var(--warn); background: transparent; border-color: var(--warn);
+}
+
+.clean-consequence { color: var(--text-faint); line-height: 1.5; }
