@@ -1892,6 +1892,34 @@ function taskSummaryOf(res) {
   return Object.keys(out).length ? out : null;
 }
 
+/* ---------------- 任务中心推送（R-11） ----------------
+ * tasks.js 每次 create/update/结束/取消/裁剪/清空都会回调一次；这里原样转发给
+ * 所有窗口（没有窗口就跳过）。payload = { id, patch }，patch 只带本次变化的
+ * 字段，字段名与 tasksList 的 vm.rows 保持一致（state/progress/message/error/
+ * finishedAt/cancellable），删除事件额外带 patch.removed = true。
+ * 渲染层仍保留 5 秒兜底轮询，所以这里不需要心跳；漏推只影响实时性。
+ */
+function broadcastTaskUpdate(change) {
+  const payload = change && typeof change === 'object'
+    ? { id: String(change.id || ''), patch: change.patch && typeof change.patch === 'object' ? change.patch : {} }
+    : { id: '', patch: {} };
+  for (const target of BrowserWindow.getAllWindows()) {
+    if (!target || target.isDestroyed()) continue;
+    try {
+      target.webContents.send('task-updated', payload);
+    } catch (e) {
+      logLine('WARN', 'task-updated send: ' + e.message);
+    }
+  }
+}
+
+// 只注册一次；app ready 之前不注册，避免把启动期任务推给尚不存在的窗口。
+let taskPushOff = null;
+function registerTaskPush() {
+  if (taskPushOff) return;
+  taskPushOff = taskStore.onChange(broadcastTaskUpdate);
+}
+
 // 通用审计与 userMessage 兜底已在本文件顶部统一安装（见 AUDITED_CHANNELS / ipcMain.handle 包装），
 // 这里只保留更新相关状态。
 const UPDATE_REPO = 'zhouyancheng2010/NetRepair';
@@ -2219,6 +2247,20 @@ ipcMain.handle('auditExport', async () => {
   });
   if (r.canceled || !r.filePath) return { ok: false, cancelled: true };
   return audit.exportTo(r.filePath);
+});
+
+// 审计查询：直接把 audit.query 的结果（数组）返回给渲染层；
+// 查询失败时 audit.query 内部已兜底成空数组，不会把异常抛到主进程。
+ipcMain.handle('auditQuery', async (event, opts) => audit.query(opts || {}));
+
+// 审计链校验：audit.js 的 verify() 由另一个改动引入，可能尚未就绪。
+// 缺失时返回 { ok:false, reason:'unavailable' }，绝不让 IPC 通道崩掉主进程。
+ipcMain.handle('auditVerify', async () => {
+  try {
+    return typeof audit.verify === 'function' ? await audit.verify() : { ok: false, reason: 'unavailable' };
+  } catch (e) {
+    return { ok: false, reason: 'error', error: e && e.message ? e.message : String(e) };
+  }
 });
 
 ipcMain.handle('consentStatus', async () => {
@@ -2788,6 +2830,8 @@ if (!gotLock) {
 
 app.whenReady().then(() => {
   markStartup('app-ready');
+  // 任务表变化 -> task-updated 推送（渲染层保留 5s 轮询兜底，不依赖心跳）
+  try { registerTaskPush(); } catch (e) { logLine('ERROR', 'registerTaskPush: ' + e.message); }
   const hiddenBoot = process.argv.includes('--hidden');
   if (!hiddenBoot) {
     createWindow();

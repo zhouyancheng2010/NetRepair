@@ -121,6 +121,8 @@ contextBridge.exposeInMainWorld('api', {
   tasksList: () => ipcRenderer.invoke('tasksList'),
   taskCancel: (id) => ipcRenderer.invoke('taskCancel', id),
   tasksClear: () => ipcRenderer.invoke('tasksClear'),
+  // 任务中心推送：回调 ({ id, patch })，返回取消订阅函数；渲染层按 5s 轮询兜底
+  onTaskUpdated: (cb) => { const h = (_e, p) => cb(p); ipcRenderer.on('task-updated', h); return () => ipcRenderer.removeListener('task-updated', h); },
   deepCleanScan: () => ipcRenderer.invoke('deepCleanScan'),
   deepCleanRun: (keys) => ipcRenderer.invoke('deepCleanRun', keys),
   recoveryList: () => ipcRenderer.invoke('recoveryList'),
@@ -129,6 +131,8 @@ contextBridge.exposeInMainWorld('api', {
   settingsExport: () => ipcRenderer.invoke('settingsExport'),
   settingsImport: () => ipcRenderer.invoke('settingsImport'),
   auditExport: () => ipcRenderer.invoke('auditExport'),
+  auditQuery: (o) => ipcRenderer.invoke('auditQuery', o),
+  auditVerify: () => ipcRenderer.invoke('auditVerify'),
   consentStatus: () => ipcRenderer.invoke('consentStatus'),
   consentAccept: () => ipcRenderer.invoke('consentAccept'),
   onUpdateProgress: (cb) => ipcRenderer.on('update-progress', (e, d) => cb(d)),

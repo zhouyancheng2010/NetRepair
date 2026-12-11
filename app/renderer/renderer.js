@@ -37,6 +37,261 @@ function fmtSize(bytes) {
   return (v >= 100 ? Math.round(v) : v.toFixed(v >= 10 ? 0 : 1)) + ' ' + units[i];
 }
 
+/**
+ * 通用表单弹层（替代 window.prompt 的多字段输入）。
+ *
+ *   const values = await openForm({
+ *     title: '新建共享',
+ *     submitText: '创建',
+ *     fields: [{ key: 'name', label: '共享名', type: 'text', required: true, placeholder: '...' }],
+ *     validate(values) { return values.a === values.b ? '' : '两次输入不一致'; },
+ *     async onSubmit(values) { return { ok: false, error: '后端拒绝' }; }
+ *   });
+ *
+ * 行为：Esc 关闭、Enter 提交、焦点落在第一项；校验失败与 onSubmit 返回 {ok:false,error}
+ * 都显示在弹层内；取消时 resolve(null)，成功后 resolve(values)。
+ */
+function openForm(opts) {
+  const cfg = opts && typeof opts === 'object' ? opts : {};
+  const fields = (Array.isArray(cfg.fields) ? cfg.fields : []).filter(f => f && f.key);
+  return new Promise((resolve) => {
+    let done = false;
+    let busy = false;
+    const prevFocus = document.activeElement;
+    const controls = new Map();
+
+    const mask = document.createElement('div');
+    mask.className = 'modal-mask';
+
+    const box = document.createElement('div');
+    box.className = 'modal-box form-box';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    box.setAttribute('aria-label', cfg.title || '输入');
+
+    const head = document.createElement('div');
+    head.className = 'modal-head';
+    const title = document.createElement('div');
+    title.className = 'modal-title';
+    title.textContent = cfg.title || '请输入';
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'modal-close';
+    closeBtn.textContent = '×';
+    closeBtn.setAttribute('aria-label', '关闭');
+    closeBtn.addEventListener('click', () => finish(null));
+    head.append(title, closeBtn);
+
+    const form = document.createElement('form');
+    form.className = 'modal-form';
+    form.setAttribute('novalidate', 'novalidate');
+
+    fields.forEach((f) => {
+      const id = 'form-' + String(f.key).replace(/[^\w-]/g, '') + '-' + Math.random().toString(36).slice(2, 7);
+      const row = document.createElement('div');
+      row.className = 'form-row';
+
+      let control;
+      if (f.type === 'checkbox') {
+        row.classList.add('form-row-check');
+        const wrap = document.createElement('label');
+        wrap.className = 'form-check';
+        control = document.createElement('input');
+        control.type = 'checkbox';
+        control.id = id;
+        control.checked = !!f.value;
+        const text = document.createElement('span');
+        text.textContent = f.label || f.key;
+        wrap.append(control, text);
+        row.appendChild(wrap);
+      } else {
+        const label = document.createElement('label');
+        label.className = 'form-label';
+        label.htmlFor = id;
+        label.textContent = f.label || f.key;
+        if (f.required) {
+          const req = document.createElement('span');
+          req.className = 'form-req';
+          req.textContent = '*';
+          req.title = '必填';
+          label.appendChild(req);
+        }
+        row.appendChild(label);
+
+        if (f.type === 'select') {
+          control = document.createElement('select');
+          control.className = 'form-control';
+          (f.options || []).forEach((opt) => {
+            const o = document.createElement('option');
+            if (opt && typeof opt === 'object') {
+              o.value = String(opt.value);
+              o.textContent = String(opt.label === undefined ? opt.value : opt.label);
+            } else {
+              o.value = String(opt);
+              o.textContent = String(opt);
+            }
+            control.appendChild(o);
+          });
+          if (f.value !== undefined) control.value = String(f.value);
+        } else if (f.type === 'textarea') {
+          control = document.createElement('textarea');
+          control.className = 'form-control';
+          control.rows = 3;
+          if (f.value !== undefined) control.value = String(f.value);
+        } else {
+          control = document.createElement('input');
+          control.type = f.type === 'password' ? 'password' : (f.type === 'number' ? 'number' : 'text');
+          control.className = 'form-control';
+          control.autocomplete = f.type === 'password' ? 'new-password' : 'off';
+          if (f.placeholder) control.placeholder = String(f.placeholder);
+          if (f.value !== undefined) control.value = String(f.value);
+        }
+        control.id = id;
+        if (f.placeholder && control.tagName === 'SELECT') control.title = String(f.placeholder);
+        row.appendChild(control);
+      }
+
+      if (f.hint) {
+        const hint = document.createElement('div');
+        hint.className = 'form-hint';
+        hint.textContent = String(f.hint);
+        row.appendChild(hint);
+      }
+
+      controls.set(f.key, control);
+      form.appendChild(row);
+    });
+
+    const errorEl = document.createElement('div');
+    errorEl.className = 'form-error';
+    errorEl.setAttribute('role', 'alert');
+    errorEl.hidden = true;
+
+    const foot = document.createElement('div');
+    foot.className = 'modal-foot';
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn ghost small';
+    cancelBtn.textContent = '取消';
+    cancelBtn.addEventListener('click', () => finish(null));
+    const okBtn = document.createElement('button');
+    okBtn.type = 'submit';
+    okBtn.className = 'btn small';
+    okBtn.textContent = cfg.submitText || '确定';
+    foot.append(cancelBtn, okBtn);
+
+    form.append(errorEl, foot);
+    box.append(head, form);
+    mask.appendChild(box);
+    document.body.appendChild(mask);
+
+    function setError(text) {
+      errorEl.textContent = text || '';
+      errorEl.hidden = !text;
+    }
+
+    function collect() {
+      const values = {};
+      fields.forEach((f) => {
+        const ctrl = controls.get(f.key);
+        if (!ctrl) return;
+        if (f.type === 'checkbox') values[f.key] = !!ctrl.checked;
+        else if (f.type === 'number') values[f.key] = ctrl.value.trim() === '' ? '' : Number(ctrl.value);
+        else values[f.key] = ctrl.value;
+      });
+      return values;
+    }
+
+    function validate(values) {
+      for (const f of fields) {
+        if (!f.required) continue;
+        const v = values[f.key];
+        if (f.type === 'checkbox' ? !v : String(v === undefined || v === null ? '' : v).trim() === '') {
+          return { text: (f.label || f.key) + ' 不能为空', key: f.key };
+        }
+      }
+      if (typeof cfg.validate === 'function') {
+        const out = cfg.validate(values);
+        if (out && typeof out === 'object') return { text: out.error || '输入有误', key: out.key };
+        if (typeof out === 'string' && out.trim()) return { text: out };
+      }
+      return null;
+    }
+
+    async function submit() {
+      if (done || busy) return;
+      const values = collect();
+      const bad = validate(values);
+      if (bad) {
+        setError(bad.text);
+        const ctrl = bad.key ? controls.get(bad.key) : null;
+        if (ctrl && ctrl.focus) { try { ctrl.focus(); } catch (e) {} }
+        return;
+      }
+      setError('');
+      busy = true;
+      okBtn.disabled = true;
+      cancelBtn.disabled = true;
+      const label = okBtn.textContent;
+      okBtn.textContent = '提交中…';
+      let res = { ok: true };
+      try {
+        if (typeof cfg.onSubmit === 'function') res = await cfg.onSubmit(values);
+      } catch (e) {
+        res = { ok: false, error: (e && e.message) || '提交失败' };
+      }
+      if (done) return;
+      busy = false;
+      okBtn.disabled = false;
+      cancelBtn.disabled = false;
+      okBtn.textContent = label;
+      if (res && res.ok === false) {
+        setError(res.error || '提交失败');
+        return;
+      }
+      finish(values);
+    }
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      submit();
+    });
+
+    function onKey(e) {
+      if (e.key === 'Escape' || e.key === 'Esc') {
+        e.preventDefault();
+        finish(null);
+        return;
+      }
+      if (e.key !== 'Enter' || e.isComposing) return;
+      const tag = e.target && e.target.tagName ? String(e.target.tagName).toUpperCase() : '';
+      if (tag === 'TEXTAREA' || tag === 'BUTTON') return;
+      e.preventDefault();
+      submit();
+    }
+    document.addEventListener('keydown', onKey, true);
+
+    function finish(value) {
+      if (done) return;
+      done = true;
+      document.removeEventListener('keydown', onKey, true);
+      if (mask.parentNode) mask.parentNode.removeChild(mask);
+      try { if (prevFocus && typeof prevFocus.focus === 'function') prevFocus.focus(); } catch (e) {}
+      resolve(value);
+    }
+
+    mask.addEventListener('mousedown', (e) => { if (e.target === mask) finish(null); });
+
+    const first = fields.length ? controls.get(fields[0].key) : null;
+    if (first && typeof first.focus === 'function') {
+      setTimeout(() => {
+        if (done) return;
+        try { first.focus(); if (first.select && first.type !== 'checkbox') first.select(); } catch (e) {}
+      }, 0);
+    }
+  });
+}
+
 async function consentGate(name) {
   if (name !== 'cap' && name !== 'crypt') return true;
   try {
@@ -727,6 +982,263 @@ async function saveSetting(key, value) {
   }
 }
 
+/* ---------------- 操作审计查看器（设置页动态入口 + 弹层） ---------------- */
+const AUDIT_TARGET_MAX = 60;
+const AUDIT_REASON_TEXT = {
+  'prev-mismatch': '前后记录对不上（中间可能被删改）',
+  'sig-mismatch': '签名不匹配（内容被改动）',
+  'bad-json': '这一行不是合法 JSON',
+  'bad-line': '这一行缺少必要字段'
+};
+
+/** 设置页动态插入「操作审计」按钮（不改 index.html）。 */
+function ensureAuditButton() {
+  if (document.getElementById('btnAuditLog')) return;
+  const anchor = document.getElementById('btnTasks');
+  const row = anchor && anchor.parentNode;
+  if (!row) return;
+  const btn = document.createElement('button');
+  btn.id = 'btnAuditLog';
+  btn.className = 'btn ghost small';
+  btn.textContent = '操作审计';
+  btn.title = '查看最近 200 条操作审计，并校验审计日志链完整性';
+  btn.addEventListener('click', () => {
+    openAuditViewer().catch((e) => toast('打开审计失败：' + ((e && e.message) || e), 'err'));
+  });
+  row.appendChild(btn);
+}
+
+function auditTimeText(ts) {
+  const t = Date.parse(ts);
+  if (!Number.isFinite(t)) return ts ? String(ts) : '—';
+  const d = new Date(t);
+  const p = (n) => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate())
+    + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+}
+
+function auditResultText(result) {
+  if (result === 'ok') return '成功';
+  if (result === 'fail') return '失败';
+  if (result === 'warn') return '警告';
+  return result ? String(result) : '—';
+}
+
+/** 目标截断到 60 字（完整内容放 title）。 */
+function auditTargetText(target) {
+  const text = String(target === undefined || target === null ? '' : target);
+  return text.length > AUDIT_TARGET_MAX ? text.slice(0, AUDIT_TARGET_MAX - 1) + '…' : text;
+}
+
+function auditTimeCell(entry) {
+  const d = cellDiv('cell muted audit-time');
+  d.textContent = auditTimeText(entry && entry.ts);
+  d.title = (entry && entry.ts) ? String(entry.ts) : '';
+  return d;
+}
+
+function auditActionCell(entry) {
+  const d = cellDiv('cell audit-action');
+  d.textContent = (entry && entry.action) || '—';
+  return d;
+}
+
+function auditTargetCell(entry) {
+  const full = String((entry && entry.target) || '');
+  const d = cellDiv('cell muted audit-target');
+  d.textContent = auditTargetText(full) || '—';
+  d.title = full;
+  return d;
+}
+
+function auditResultCell(entry) {
+  const r = (entry && entry.result) || '';
+  const d = cellDiv('cell audit-result');
+  const s = document.createElement('span');
+  s.className = 'audit-res ' + (r === 'ok' ? 'ok' : r === 'fail' ? 'fail' : r === 'warn' ? 'warn' : 'other');
+  s.textContent = auditResultText(r);
+  d.appendChild(s);
+  return d;
+}
+
+/** 打开「操作审计」弹层：完整性 + 最近 200 条 + 关键字筛选 + 导出。 */
+async function openAuditViewer() {
+  if (document.getElementById('auditMask')) { return; }
+  const prevFocus = document.activeElement;
+
+  const mask = document.createElement('div');
+  mask.className = 'modal-mask';
+  mask.id = 'auditMask';
+
+  const box = document.createElement('div');
+  box.className = 'modal-box audit-box';
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-modal', 'true');
+  box.setAttribute('aria-label', '操作审计');
+
+  const head = document.createElement('div');
+  head.className = 'modal-head';
+  const title = document.createElement('div');
+  title.className = 'modal-title';
+  title.textContent = '操作审计';
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'modal-close';
+  closeBtn.textContent = '×';
+  closeBtn.setAttribute('aria-label', '关闭');
+  head.append(title, closeBtn);
+
+  const integrity = document.createElement('div');
+  integrity.className = 'audit-integrity unknown';
+  integrity.textContent = '完整性：正在校验…';
+
+  const tools = document.createElement('div');
+  tools.className = 'audit-tools';
+  const filterInput = document.createElement('input');
+  filterInput.type = 'search';
+  filterInput.className = 'audit-search';
+  filterInput.placeholder = '筛选时间 / 动作 / 目标 / 结果';
+  filterInput.setAttribute('aria-label', '筛选审计记录');
+  const countEl = document.createElement('span');
+  countEl.className = 'audit-count';
+  countEl.textContent = '共 0 条';
+  tools.append(filterInput, countEl);
+
+  const headRow = document.createElement('div');
+  headRow.className = 'audit-head';
+  ['时间', '动作', '目标', '结果'].forEach((label) => {
+    const cell = document.createElement('div');
+    cell.textContent = label;
+    headRow.appendChild(cell);
+  });
+
+  const listEl = document.createElement('div');
+  listEl.className = 'audit-rows';
+
+  const tableEl = document.createElement('div');
+  tableEl.className = 'audit-table';
+  tableEl.append(tools, headRow, listEl);
+
+  const foot = document.createElement('div');
+  foot.className = 'modal-foot';
+  const exportBtn = document.createElement('button');
+  exportBtn.type = 'button';
+  exportBtn.className = 'btn ghost small';
+  exportBtn.textContent = '导出';
+  const footClose = document.createElement('button');
+  footClose.type = 'button';
+  footClose.className = 'btn ghost small';
+  footClose.textContent = '关闭';
+  foot.append(exportBtn, footClose);
+
+  box.append(head, integrity, tableEl, foot);
+  mask.appendChild(box);
+  document.body.appendChild(mask);
+
+  function close() {
+    document.removeEventListener('keydown', onKey, true);
+    if (mask.parentNode) mask.parentNode.removeChild(mask);
+    try { if (prevFocus && typeof prevFocus.focus === 'function') prevFocus.focus(); } catch (e) {}
+  }
+  function onKey(e) {
+    if (e.key === 'Escape' || e.key === 'Esc') { e.preventDefault(); close(); }
+  }
+  document.addEventListener('keydown', onKey, true);
+  mask.addEventListener('mousedown', (e) => { if (e.target === mask) close(); });
+  closeBtn.addEventListener('click', close);
+  footClose.addEventListener('click', close);
+
+  // 1) 完整性校验（特性检测 + 失败兜底）
+  let verify = null;
+  if (typeof window.api.auditVerify === 'function') {
+    try { verify = await window.api.auditVerify(); } catch (e) { verify = null; }
+  }
+  if (!verify || verify.reason === 'unavailable') {
+    integrity.className = 'audit-integrity unknown';
+    integrity.textContent = '完整性：当前版本不支持';
+  } else if (verify.ok && verify.reason === 'unsigned') {
+    // 旧格式日志没有任何签名，不能当成"通过"
+    integrity.className = 'audit-integrity unknown';
+    integrity.textContent = '完整性：尚无签名记录（旧格式日志），无法校验';
+  } else if (verify.ok) {
+    integrity.className = 'audit-integrity ok';
+    integrity.textContent = '完整性：通过（' + (verify.lines || 0) + ' 行）';
+  } else if (verify.brokenAt) {
+    const b = verify.brokenAt || {};
+    const reason = AUDIT_REASON_TEXT[b.reason] || b.reason || '未知原因';
+    integrity.className = 'audit-integrity warn';
+    integrity.textContent = '完整性：第 ' + (b.line || 0) + ' 行断链（' + reason + '）';
+    integrity.title = String(b.file || '');
+  } else if (verify.reason === 'no-key') {
+    integrity.className = 'audit-integrity unknown';
+    integrity.textContent = '完整性：无法校验（审计密钥缺失）';
+  } else {
+    integrity.className = 'audit-integrity unknown';
+    const why = verify.error || verify.reason;
+    integrity.textContent = '完整性：无法校验' + (why ? '（' + why + '）' : '');
+  }
+
+  // 2) 最近 200 条（纯 textContent 渲染，关键字过滤在本地做）
+  let rows = [];
+  if (typeof window.api.auditQuery === 'function') {
+    try { rows = (await window.api.auditQuery({ limit: 200 })) || []; } catch (e) { rows = []; }
+  }
+  const entries = Array.isArray(rows) ? rows.slice(0, 200) : [];
+
+  function auditHaystack(entry) {
+    return [
+      auditTimeText(entry && entry.ts),
+      (entry && entry.action) || '',
+      (entry && entry.target) || '',
+      auditResultText(entry && entry.result)
+    ].join(' ').toLowerCase();
+  }
+
+  function renderAuditRows() {
+    const q = String(filterInput.value || '').trim().toLowerCase();
+    const shown = q ? entries.filter((entry) => auditHaystack(entry).indexOf(q) >= 0) : entries;
+    listEl.textContent = '';
+    countEl.textContent = q
+      ? '共 ' + shown.length + ' / ' + entries.length + ' 条'
+      : '共 ' + entries.length + ' 条';
+    if (!shown.length) {
+      const empty = document.createElement('div');
+      empty.className = 'audit-empty empty-tip';
+      empty.textContent = entries.length ? '没有匹配的审计记录' : '暂无审计记录';
+      listEl.appendChild(empty);
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    shown.forEach((entry) => {
+      const rowEl = document.createElement('div');
+      rowEl.className = 'audit-row';
+      rowEl.append(auditTimeCell(entry), auditActionCell(entry), auditTargetCell(entry), auditResultCell(entry));
+      frag.appendChild(rowEl);
+    });
+    listEl.appendChild(frag);
+  }
+
+  filterInput.addEventListener('input', renderAuditRows);
+  renderAuditRows();
+
+  // 3) 导出
+  exportBtn.addEventListener('click', async () => {
+    if (typeof window.api.auditExport !== 'function') { toast('当前版本不支持导出审计', 'err'); return; }
+    exportBtn.disabled = true;
+    try {
+      const r = await window.api.auditExport();
+      if (r && r.cancelled) return;
+      if (r && r.ok) toast('审计日志已导出：' + r.file, 'ok');
+      else toast('导出失败：' + ((r && (r.error || r.msg)) || '未知错误'), 'err');
+    } catch (e) {
+      toast('导出失败：' + e.message, 'err');
+    } finally {
+      exportBtn.disabled = false;
+    }
+  });
+}
+
+
 /* ---------------- 启动 ---------------- */
 function bindEvents() {
   // 软件更新：独立注册，避免其它绑定缺失导致整体中断
@@ -1136,6 +1648,8 @@ async function boot() {
   applyTheme(!!state.settings.darkTheme);
   await loadSettings();
   applySavedSysCols();
+  try { ensureAuditButton(); } catch (e) { console.error('ensureAuditButton failed', e); }
+  try { startTaskPush(); } catch (e) { console.error('startTaskPush failed', e); }
 
   const hash = (location.hash || '').replace('#', '');
   const startView = ['network', 'nm', 'clean', 'big', 'bsod', 'audit', 'sys', 'share', 'users', 'cred', 'snapshot', 'startup', 'cap', 'crypt', 'settings'].includes(hash) ? hash : 'network';
@@ -1213,7 +1727,7 @@ function initWindowDrag() {
 /* ---------------- 公共表格组件（table-widget.js 接线） ---------------- */
 // A9：系统服务 / 进程 / 大文件三个长列表共用排序、筛选、分页、勾选。
 // 回滚开关：页面 URL 带 ?legacy-table=1 时完全退回旧的逐行渲染（组件不参与）。
-const tableState = { proc: null, svc: null, big: null };
+const tableState = { proc: null, svc: null, big: null, share: null, sess: null, file: null, prn: null };
 
 function legacyTableEnabled() {
   try {
@@ -1236,6 +1750,20 @@ function cellDiv(className) {
   const node = document.createElement('div');
   node.className = className;
   return node;
+}
+
+/**
+ * 组件模式下把列表切到「读取中 / 读取失败」空态：只改空态文案，不写 innerHTML，
+ * 避免旧渲染与组件状态互相污染。返回 true 表示已由组件接管。
+ */
+function widgetLoadingText(kind, text) {
+  if (!useWidgets()) return false;
+  const ensure = { share: ensureShareTable, sess: ensureSessTable, file: ensureFileTable, prn: ensurePrnTable }[kind];
+  const ctrl = typeof ensure === 'function' ? ensure() : null;
+  if (!ctrl) return false;
+  ctrl.setEmptyText(text);
+  ctrl.setRows([]);
+  return true;
 }
 
 /* ---------------- 大文件 ---------------- */
@@ -2822,10 +3350,14 @@ function initShareView() {
 async function loadShare() {
   if (shareState.busy) return;
   shareState.busy = true;
-  $('shareRows').innerHTML = '<div class="empty-tip">读取中…</div>';
+  if (!widgetLoadingText('share', '读取中…')) $('shareRows').innerHTML = '<div class="empty-tip">读取中…</div>';
   try {
     const s = await window.api.smbStatus();
-    if (!s || s.error) { toast('读取共享状态失败：' + ((s && s.error) || '未知'), 'err'); $('shareRows').innerHTML = '<div class="empty-tip">读取失败</div>'; return; }
+    if (!s || s.error) {
+      toast('读取共享状态失败：' + ((s && s.error) || '未知'), 'err');
+      if (!widgetLoadingText('share', '读取失败')) $('shareRows').innerHTML = '<div class="empty-tip">读取失败</div>';
+      return;
+    }
     shareState.status = s;
     renderShareAll();
   } catch (e) {
@@ -2891,10 +3423,103 @@ function sharePath(name) {
   return '\\\\' + ip + '\\' + name;
 }
 
+/* ---- 共享列表：新表格组件（?legacy-table=1 或组件缺失时走下面的旧渲染） ---- */
+const SHARE_COLUMNS = [
+  { key: 'name', label: '共享名', sortable: true, render: shareNameCell },
+  { key: 'path', label: '本地路径', sortable: false, render: sharePathCell },
+  { key: 'type', label: '类型', sortable: false, render: shareTypeCell },
+  { key: 'acl', label: '共享权限', sortable: false, render: shareAclCell },
+  { key: 'users', label: '会话', type: 'number', sortable: true, render: shareUsersCell },
+  { key: 'act', label: '操作', sortable: false, align: 'right', render: shareActCell }
+];
+
+function shareNameCell(sh) {
+  const nm = cellDiv('cell name');
+  nm.textContent = sh.name || '';
+  nm.title = sharePath(sh.name);
+  return nm;
+}
+
+function sharePathCell(sh) {
+  const path = cellDiv('cell path');
+  path.textContent = sh.path || '—';
+  path.title = sh.path || '';
+  return path;
+}
+
+function shareTypeCell(sh) {
+  const type = cellDiv('cell');
+  const badge = document.createElement('span');
+  badge.className = 'share-badge' + (sh.hidden ? ' hid' : '');
+  badge.textContent = sh.hidden ? '隐藏 $' : '普通';
+  type.appendChild(badge);
+  return type;
+}
+
+/** 共享权限：逐行 textNode 拼，账号名不进 innerHTML。 */
+function shareAclCell(sh) {
+  const acl = cellDiv('cell acl');
+  const list = Array.isArray(sh.access) ? sh.access : [];
+  if (!list.length) { acl.textContent = '—'; return acl; }
+  list.forEach((a, i) => {
+    if (i) acl.appendChild(document.createElement('br'));
+    const account = document.createElement('i');
+    account.textContent = (a && a.account) || '—';
+    acl.append(account, document.createTextNode('=' + ((a && a.right) || '')));
+  });
+  return acl;
+}
+
+function shareUsersCell(sh) {
+  const sess = cellDiv('cell muted');
+  sess.textContent = String(sh.users || 0);
+  return sess;
+}
+
+function shareActCell(sh) {
+  const act = cellDiv('cell act');
+  act.appendChild(tinyBtn('复制路径', () => copySharePath(sh.name)));
+  act.appendChild(tinyBtn('打开', () => window.api.openPath(sh.path)));
+  if (!sh.hidden) act.appendChild(tinyBtn('删除', () => deleteShare(sh.name), true));
+  return act;
+}
+
+/** 懒挂载共享表格；组件缺失或回滚模式下返回 null。 */
+function ensureShareTable() {
+  if (tableState.share) return tableState.share;
+  const api = widgetApi();
+  if (!useWidgets() || !api) return null;
+  tableState.share = api.mount($('shareTable'), {
+    columns: SHARE_COLUMNS,
+    rows: [],
+    pageSize: 20,
+    headSelector: '.sys-thead',
+    bodySelector: '#shareRows',
+    rowClass: 'sys-row share',
+    emptyText: '暂无数据',
+    filter: { placeholder: '筛选共享名 / 路径 / 权限' },
+    searchText: (sh) => [
+      sh.name, sh.path || '', sh.hidden ? '隐藏' : '普通',
+      (Array.isArray(sh.access) ? sh.access : []).map(x => (x.account || '') + '=' + (x.right || '')).join(' ')
+    ].join(' ')
+  });
+  return tableState.share;
+}
+
 function renderShares(s) {
+  const shares = (s && s.shares) || [];
+  if (useWidgets()) {
+    const ctrl = ensureShareTable();
+    if (ctrl) {
+      ctrl.setEmptyText('暂无数据');
+      ctrl.setRows(shares);
+      return;
+    }
+  }
+
+  // —— 旧渲染（?legacy-table=1 回滚 / 组件缺失），保持原样 ——
   const box = $('shareRows');
   box.innerHTML = '';
-  const shares = s.shares || [];
   if (!shares.length) { box.innerHTML = '<div class="empty-tip">没有共享</div>'; return; }
   const frag = document.createDocumentFragment();
   shares.forEach(sh => {
@@ -2943,10 +3568,85 @@ function renderShares(s) {
   box.appendChild(frag);
 }
 
+/* ---- 会话列表：新表格组件 ---- */
+const SESS_COLUMNS = [
+  { key: 'client', label: '客户端', sortable: true, render: sessClientCell },
+  { key: 'user', label: '用户', sortable: true, render: sessUserCell },
+  { key: 'ip', label: 'IP', sortable: true, render: sessIpCell },
+  { key: 'opens', label: '打开数', type: 'number', sortable: true, render: sessOpensCell },
+  { key: 'secs', label: '时长', type: 'number', sortable: true, render: sessSecsCell },
+  { key: 'act', label: '操作', sortable: false, align: 'right', render: sessActCell }
+];
+
+function sessClientCell(x) {
+  const d = cellDiv('cell');
+  d.textContent = x.client || '—';
+  return d;
+}
+
+function sessUserCell(x) {
+  const d = cellDiv('cell');
+  d.textContent = x.user || '—';
+  return d;
+}
+
+function sessIpCell(x) {
+  const d = cellDiv('cell muted');
+  d.textContent = x.ip || '—';
+  return d;
+}
+
+function sessOpensCell(x) {
+  const d = cellDiv('cell muted');
+  d.textContent = String(x.opens || 0);
+  return d;
+}
+
+function sessSecsCell(x) {
+  const d = cellDiv('cell muted');
+  d.textContent = (x.secs || 0) + 's';
+  return d;
+}
+
+function sessActCell(x) {
+  const act = cellDiv('cell act');
+  act.appendChild(tinyBtn('断开', () => closeSession(x.client), true));
+  return act;
+}
+
+/** 懒挂载会话表格；组件缺失或回滚模式下返回 null。 */
+function ensureSessTable() {
+  if (tableState.sess) return tableState.sess;
+  const api = widgetApi();
+  if (!useWidgets() || !api) return null;
+  tableState.sess = api.mount($('sessTable'), {
+    columns: SESS_COLUMNS,
+    rows: [],
+    pageSize: 20,
+    headSelector: '.sys-thead',
+    bodySelector: '#sessRows',
+    rowClass: 'sys-row sess',
+    emptyText: '暂无数据',
+    filter: { placeholder: '筛选客户端 / 用户 / IP' },
+    searchText: (x) => [x.client || '', x.user || '', x.ip || '', x.opens || 0, (x.secs || 0) + 's'].join(' ')
+  });
+  return tableState.sess;
+}
+
 function renderSessions(s) {
+  const list = (s && s.sessions) || [];
+  if (useWidgets()) {
+    const ctrl = ensureSessTable();
+    if (ctrl) {
+      ctrl.setEmptyText('暂无数据');
+      ctrl.setRows(list);
+      return;
+    }
+  }
+
+  // —— 旧渲染（?legacy-table=1 回滚 / 组件缺失），保持原样 ——
   const box = $('sessRows');
   box.innerHTML = '';
-  const list = s.sessions || [];
   if (!list.length) { box.innerHTML = '<div class="empty-tip">当前没有客户端连接（需要管理员权限才能看到）</div>'; return; }
   const frag = document.createDocumentFragment();
   list.forEach(x => {
@@ -2967,10 +3667,72 @@ function renderSessions(s) {
   box.appendChild(frag);
 }
 
+/* ---- 打开的文件：新表格组件 ---- */
+const FILE_COLUMNS = [
+  { key: 'path', label: '文件路径', sortable: true, render: filePathCell },
+  { key: 'user', label: '用户', sortable: true, render: fileUserCell },
+  { key: 'client', label: '客户端', sortable: true, render: fileClientCell },
+  { key: 'act', label: '操作', sortable: false, align: 'right', render: fileActCell }
+];
+
+function filePathCell(f) {
+  const p = cellDiv('cell path');
+  p.textContent = f.path || '—';
+  p.title = f.path || '';
+  return p;
+}
+
+function fileUserCell(f) {
+  const d = cellDiv('cell muted');
+  d.textContent = f.user || '—';
+  return d;
+}
+
+function fileClientCell(f) {
+  const d = cellDiv('cell muted');
+  d.textContent = f.client || '—';
+  return d;
+}
+
+function fileActCell(f) {
+  const act = cellDiv('cell act');
+  act.appendChild(tinyBtn('关闭', () => closeOpenFile(f.id), true));
+  return act;
+}
+
+/** 懒挂载「打开的文件」表格；组件缺失或回滚模式下返回 null。 */
+function ensureFileTable() {
+  if (tableState.file) return tableState.file;
+  const api = widgetApi();
+  if (!useWidgets() || !api) return null;
+  tableState.file = api.mount($('fileTable'), {
+    columns: FILE_COLUMNS,
+    rows: [],
+    pageSize: 20,
+    headSelector: '.sys-thead',
+    bodySelector: '#fileRows',
+    rowClass: 'sys-row file',
+    emptyText: '暂无数据',
+    filter: { placeholder: '筛选路径 / 用户 / 客户端' },
+    searchText: (f) => [f.path || '', f.user || '', f.client || ''].join(' ')
+  });
+  return tableState.file;
+}
+
 function renderOpenFiles(s) {
+  const list = (s && s.openFiles) || [];
+  if (useWidgets()) {
+    const ctrl = ensureFileTable();
+    if (ctrl) {
+      ctrl.setEmptyText('暂无数据');
+      ctrl.setRows(list);
+      return;
+    }
+  }
+
+  // —— 旧渲染（?legacy-table=1 回滚 / 组件缺失），保持原样 ——
   const box = $('fileRows');
   box.innerHTML = '';
-  const list = s.openFiles || [];
   if (!list.length) { box.innerHTML = '<div class="empty-tip">没有打开的文件</div>'; return; }
   const frag = document.createDocumentFragment();
   list.forEach(f => {
@@ -3057,16 +3819,43 @@ async function copySharePath(name) {
 }
 
 async function newShare() {
-  const folder = window.prompt('要共享的本地目录（绝对路径）', 'H:\\');
-  if (!folder) return;
-  const name = window.prompt('共享名（不要带 $，隐藏共享请自行加在末尾）', folder.replace(/[\\/:*?"<>|]/g, '').split('\\').filter(Boolean).pop() || 'Share');
-  if (!name) return;
-  const group = window.prompt('授权给哪个账号或组', 'Everyone');
-  if (!group) return;
-  const level = (window.prompt('权限：read 或 change', 'change') || 'change').toLowerCase();
-  if (!window.confirm(`创建共享 ${name}\n目录：${folder}\n授权：${group} = ${level}\n\n继续？`)) return;
-  const r = await window.api.smbAction({ action: 'share-create', name, path: folder, group, level });
-  toast((r && r.msg) || '操作完成', r && r.ok ? 'ok' : 'err');
+  const values = await openForm({
+    title: '新建共享',
+    submitText: '创建共享',
+    fields: [
+      { key: 'name', label: '共享名', required: true, placeholder: '如 项目资料', hint: '不能包含 \\ / : * ? " < > |；隐藏共享请在末尾加 $' },
+      { key: 'path', label: '本地路径', required: true, placeholder: 'H:\\项目资料', hint: '必须是本机已存在的绝对路径' },
+      { key: 'desc', label: '说明', placeholder: '可选，写进共享属性' },
+      { key: 'group', label: '授权账号', required: true, value: 'Everyone', placeholder: 'Everyone 或 域\\账号', hint: '默认 Everyone，可改成具体账号或组' },
+      {
+        key: 'level', label: '权限', type: 'select', value: 'change',
+        options: [{ value: 'read', label: '读取' }, { value: 'change', label: '更改' }, { value: 'full', label: '完全控制' }],
+        hint: '读取=只能查看；更改=可读写；完全控制=含修改权限（创建后追加授权）'
+      }
+    ],
+    validate(v) {
+      if (/[\\/:*?"<>|]/.test(String(v.name))) return { key: 'name', error: '共享名不能包含 \\ / : * ? " < > |' };
+      const p = String(v.path);
+      if (!/^[A-Za-z]:\\/.test(p) && !/^\\\\/.test(p)) return { key: 'path', error: '请填写绝对路径，例如 H:\\资料' };
+      return '';
+    },
+    onSubmit: async (v) => {
+      const r = await window.api.smbAction({
+        action: 'share-create', name: v.name, path: v.path, desc: v.desc, group: v.group, level: v.level
+      });
+      if (!r || !r.ok) return { ok: false, error: (r && (r.msg || r.error)) || '创建共享失败' };
+      if (v.level === 'full') {
+        const g = await window.api.smbAction({ action: 'share-grant', name: v.name, group: v.group, level: 'full' });
+        if (!g || !g.ok) {
+          toast((r && r.msg) || '共享已创建', 'ok');
+          return { ok: false, error: '共享已创建，但授予「完全控制」失败：' + ((g && (g.msg || g.error)) || '未知错误') };
+        }
+      }
+      toast((r && r.msg) || '操作完成', 'ok');
+      return { ok: true };
+    }
+  });
+  if (!values) return;
   loadShare();
 }
 
@@ -3200,10 +3989,25 @@ async function toggleUser(u) {
 }
 
 async function resetUserPassword(u) {
-  const pw = window.prompt(`为 ${u.name} 设置新密码`, '');
-  if (!pw) return;
-  const r = await window.api.usersAction({ action: 'set-password', name: u.name, password: pw });
-  toast((r && r.msg) || '操作完成', r && r.ok ? 'ok' : 'err');
+  await openForm({
+    title: `重置 ${u.name} 的密码`,
+    submitText: '设置密码',
+    fields: [
+      { key: 'password', label: '新密码', type: 'password', required: true, placeholder: '新密码', hint: '需满足本机密码策略（通常 8 位以上）' },
+      { key: 'confirm', label: '确认密码', type: 'password', required: true, placeholder: '再输一次', hint: '两次输入必须一致' }
+    ],
+    validate(v) {
+      if (String(v.password).length < 6) return { key: 'password', error: '密码太短（至少 6 位，建议 8 位以上）' };
+      if (v.password !== v.confirm) return { key: 'confirm', error: '两次输入的密码不一致' };
+      return '';
+    },
+    onSubmit: async (v) => {
+      const r = await window.api.usersAction({ action: 'set-password', name: u.name, password: v.password });
+      if (!r || !r.ok) return { ok: false, error: (r && (r.msg || r.error)) || '重置密码失败' };
+      toast((r && r.msg) || '操作完成', 'ok');
+      return { ok: true };
+    }
+  });
 }
 
 async function deleteUser(u) {
@@ -3214,13 +4018,31 @@ async function deleteUser(u) {
 }
 
 async function newUser() {
-  const name = window.prompt('账号名（如 user10）', '');
-  if (!name) return;
-  const full = window.prompt('姓名（可选）', '') || '';
-  const pw = window.prompt('初始密码', '');
-  if (!pw) return;
-  const r = await window.api.usersAction({ action: 'create', name, full, password: pw, desc: '' });
-  toast((r && r.msg) || '操作完成', r && r.ok ? 'ok' : 'err');
+  const values = await openForm({
+    title: '新建用户',
+    submitText: '创建用户',
+    fields: [
+      { key: 'name', label: '用户名', required: true, placeholder: '如 user10', hint: '不超过 20 个字符，不能与已有账号重名' },
+      { key: 'password', label: '密码', type: 'password', required: true, placeholder: '初始密码', hint: '需满足本机密码策略（通常 8 位以上，含大小写/数字）' },
+      { key: 'changePw', label: '下次登录改密', type: 'checkbox', value: true, hint: '勾选后随创建请求下发（changePw），由后端决定是否生效' }
+    ],
+    validate(v) {
+      const name = String(v.name);
+      if (/[\\/:*?"<>|]/.test(name)) return { key: 'name', error: '用户名不能包含 \\ / : * ? " < > | 等字符' };
+      if (name.length > 20) return { key: 'name', error: '用户名不能超过 20 个字符' };
+      if (String(v.password).length < 6) return { key: 'password', error: '密码太短（至少 6 位，建议 8 位以上）' };
+      return '';
+    },
+    onSubmit: async (v) => {
+      const r = await window.api.usersAction({
+        action: 'create', name: v.name, full: '', password: v.password, desc: '', changePw: !!v.changePw
+      });
+      if (!r || !r.ok) return { ok: false, error: (r && (r.msg || r.error)) || '创建用户失败' };
+      toast((r && r.msg) || '操作完成', 'ok');
+      return { ok: true };
+    }
+  });
+  if (!values) return;
   loadUsers();
 }
 
@@ -3307,26 +4129,55 @@ function credPwError(code) {
 }
 
 async function exportCreds() {
-  const pw = window.prompt(`给导出文件设置一个口令（至少 ${CRED_PW_MIN} 位，务必记住；忘记无法恢复）`, '');
-  if (!pw) return;
-  if (pw.length < CRED_PW_MIN) { toast(`口令太短：至少 ${CRED_PW_MIN} 位`, 'err'); return; }
-  const again = window.prompt('再输一次口令确认', '');
-  if (again !== pw) { toast('两次输入的口令不一致', 'err'); return; }
-  const r = await window.api.credExport({ passphrase: pw });
-  if (!r || r.cancelled) return;
-  if (r.ok) toast('已加密导出凭据（PBKDF2-SHA256 + AES-256 + HMAC）', 'ok');
-  else toast('导出失败：' + credPwError(r.error || r.msg), 'err');
+  await openForm({
+    title: '加密导出凭据',
+    submitText: '导出',
+    fields: [
+      {
+        key: 'password', label: '口令', type: 'password', required: true,
+        placeholder: `至少 ${CRED_PW_MIN} 位`, hint: `至少 ${CRED_PW_MIN} 位，务必记住；忘记无法恢复`
+      },
+      { key: 'confirm', label: '确认口令', type: 'password', required: true, placeholder: '再输一次', hint: '两次输入必须一致' }
+    ],
+    validate(v) {
+      if (String(v.password).length < CRED_PW_MIN) {
+        return { key: 'password', error: `口令至少 ${CRED_PW_MIN} 位（建议用一句话，如“三只猫爱吃鱼2026”）` };
+      }
+      if (v.password !== v.confirm) return { key: 'confirm', error: '两次输入的口令不一致' };
+      return '';
+    },
+    onSubmit: async (v) => {
+      const r = await window.api.credExport({ passphrase: v.password });
+      if (!r || r.cancelled) return { ok: true };
+      if (!r.ok) return { ok: false, error: '导出失败：' + credPwError(r.error || r.msg) };
+      toast('已加密导出凭据（PBKDF2-SHA256 + AES-256 + HMAC）', 'ok');
+      return { ok: true };
+    }
+  });
 }
 
 async function importCreds() {
-  const pw = window.prompt('输入导出时设置的口令', '');
-  if (!pw) return;
-  const r = await window.api.credImport({ passphrase: pw });
-  if (!r || r.cancelled) return;
-  if (r.error) { toast('导入失败：' + credPwError(r.error), 'err'); return; }
-  const extra = r.legacyFormat ? '（旧格式 v1，建议重新导出一次）' : '';
-  toast(`导入完成：写入 ${(r.written || []).length}，失败 ${(r.failed || []).length}${extra}`, r.ok ? 'ok' : 'err');
-  loadCreds();
+  let imported = false;
+  const values = await openForm({
+    title: '导入凭据',
+    submitText: '导入',
+    fields: [
+      {
+        key: 'password', label: '口令', type: 'password', required: true,
+        placeholder: '导出时设置的口令', hint: '口令错误、或文件被改动过，都会被拒绝'
+      }
+    ],
+    onSubmit: async (v) => {
+      const r = await window.api.credImport({ passphrase: v.password });
+      if (!r || r.cancelled) return { ok: true };
+      if (r.error) return { ok: false, error: '导入失败：' + credPwError(r.error) };
+      const extra = r.legacyFormat ? '（旧格式 v1，建议重新导出一次）' : '';
+      toast(`导入完成：写入 ${(r.written || []).length}，失败 ${(r.failed || []).length}${extra}`, r.ok ? 'ok' : 'err');
+      imported = true;
+      return { ok: true };
+    }
+  });
+  if (values && imported) loadCreds();
 }
 
 
@@ -3523,7 +4374,7 @@ const printerState = { data: null, loading: false };
 async function loadPrinters() {
   if (printerState.loading) return;
   printerState.loading = true;
-  $('prnRows').innerHTML = '<div class="empty-tip">读取中…</div>';
+  if (!widgetLoadingText('prn', '读取中…')) $('prnRows').innerHTML = '<div class="empty-tip">读取中…</div>';
   try {
     const d = await window.api.printerStatus();
     if (!d || d.error) { toast('读取打印机失败：' + ((d && d.error) || ''), 'err'); return; }
@@ -3532,11 +4383,102 @@ async function loadPrinters() {
   } finally { printerState.loading = false; }
 }
 
+/* ---- 打印机表格：新组件列定义 ---- */
+const PRN_COLUMNS = [
+  { key: 'name', label: '打印机', sortable: true, render: prnNameCell },
+  { key: 'driver', label: '驱动', sortable: true, render: prnDriverCell },
+  { key: 'port', label: '端口', sortable: true, render: prnPortCell },
+  { key: 'shared', label: '共享', sortable: false, render: prnSharedCell },
+  { key: 'jobs', label: '队列', type: 'number', sortable: true, render: prnJobsCell },
+  { key: 'status', label: '状态', sortable: true, render: prnStatusCell },
+  { key: 'act', label: '操作', sortable: false, align: 'right', render: prnActCell }
+];
+
+function prnNameCell(p) {
+  const n = cellDiv('cell name');
+  n.textContent = (p.name || '') + (p.default ? ' ★' : '');
+  n.title = p.name || '';
+  return n;
+}
+
+function prnDriverCell(p) {
+  const d = cellDiv('cell muted');
+  d.textContent = p.driver || '—';
+  d.title = p.driver || '';
+  return d;
+}
+
+function prnPortCell(p) {
+  const d = cellDiv('cell muted');
+  d.textContent = p.port || '—';
+  d.title = p.port || '';
+  return d;
+}
+
+function prnSharedCell(p) {
+  const d = cellDiv('cell muted');
+  d.textContent = p.shared ? ('共享' + (p.shareName ? '：' + p.shareName : '')) : '—';
+  return d;
+}
+
+function prnJobsCell(p) {
+  const d = cellDiv('cell');
+  d.textContent = String(p.jobs || 0);
+  d.style.color = p.jobs ? '#c0392f' : '#5b6b80';
+  return d;
+}
+
+function prnStatusCell(p) {
+  const d = cellDiv('cell muted');
+  d.textContent = p.status || '—';
+  return d;
+}
+
+function prnActCell(p) {
+  const act = cellDiv('cell act');
+  if (p.jobs > 0) act.appendChild(tinyBtn('清空队列', () => clearPrinter(p.name), true));
+  if (!p.default) act.appendChild(tinyBtn('设为默认', () => setDefaultPrinter(p.name)));
+  act.appendChild(tinyBtn('打开队列', () => printerAction({ action: 'open-queue', name: p.name })));
+  return act;
+}
+
+/** 懒挂载打印机表格；组件缺失或回滚模式下返回 null。 */
+function ensurePrnTable() {
+  if (tableState.prn) return tableState.prn;
+  const api = widgetApi();
+  if (!useWidgets() || !api) return null;
+  tableState.prn = api.mount($('prnTable'), {
+    columns: PRN_COLUMNS,
+    rows: [],
+    pageSize: 20,
+    headSelector: '.sys-thead',
+    bodySelector: '#prnRows',
+    rowClass: 'sys-row prn',
+    emptyText: '暂无数据',
+    filter: { placeholder: '筛选打印机 / 驱动 / 端口 / 状态' },
+    searchText: (p) => [
+      p.name || '', p.driver || '', p.port || '', p.status || '',
+      p.shared ? '共享' : '', p.shareName || '', p.default ? '默认' : ''
+    ].join(' ')
+  });
+  return tableState.prn;
+}
+
 function renderPrinters() {
   const d = printerState.data; if (!d) return;
   $('prnSpoolerHint').textContent = '打印服务：' + (d.spooler || '—') + (d.default ? '　默认：' + d.default : '');
-  const box = $('prnRows'); box.innerHTML = '';
   const items = d.items || [];
+  if (useWidgets()) {
+    const ctrl = ensurePrnTable();
+    if (ctrl) {
+      ctrl.setEmptyText('暂无数据');
+      ctrl.setRows(items);
+      return;
+    }
+  }
+
+  // —— 旧渲染（?legacy-table=1 回滚 / 组件缺失），保持原样 ——
+  const box = $('prnRows'); box.innerHTML = '';
   if (!items.length) { box.innerHTML = '<div class="empty-tip">没有打印机</div>'; return; }
   const frag = document.createDocumentFragment();
   items.forEach(p => {
@@ -4750,12 +5692,100 @@ function applyTheme(dark) {
 }
 
 /* ---------------- 任务中心面板（A4） ---------------- */
-// 面板打开期间每 1s 轮询 tasksList()；运行中的任务可取消，终态任务可一键清空。
+// 面板打开期间：有 task-updated 推送时按 id 只改对应行 + 5s 轮询兜底；
+// 推送 API 缺失时退回原来的 1s 轮询，行为保持一致。
 let taskPanel = null;      // { mask, title, tableBody, empty, poll, scrollWrap }
 let taskPollTimer = null;
+let taskPanelRefreshTimer = null;
+let taskUnsubscribe = null;
+
+/** 推送里的状态文案（与 app/task-center.js 的 STATE_TEXT 保持一致）。 */
+const TASK_STATE_TEXT = { running: '进行中', done: '已完成', failed: '失败', cancelled: '已取消' };
+
+function taskPillClass(state) {
+  if (state === 'running') return 'pill';
+  if (state === 'failed') return 'pill locked';
+  if (state === 'done') return 'pill on';
+  return 'pill';
+}
+
+/** 合并短时间内的多次整表刷新请求（新任务 / 行已消失时才用）。 */
+function scheduleTaskPanelRefresh() {
+  if (!taskPanel || taskPanelRefreshTimer) return;
+  taskPanelRefreshTimer = setTimeout(() => {
+    taskPanelRefreshTimer = null;
+    if (taskPanel) refreshTaskPanel();
+  }, 120);
+}
+
+/**
+ * 只按 id 更新任务面板里对应的那一行（状态 / 进度 / 消息），不重建整张表。
+ * 面板没开、或收到的是面板里还没有的任务时，退回防抖整表刷新。
+ */
+function applyTaskPatch(payload) {
+  if (!taskPanel || !payload || typeof payload !== 'object') return;
+  const id = String(payload.id || '');
+  if (!id) return;
+  const patch = payload.patch && typeof payload.patch === 'object' ? payload.patch : {};
+  const refs = taskPanel.rows;
+  const rec = refs ? refs.get(id) : null;
+
+  if (patch.removed) {
+    if (rec) {
+      if (rec.tr.parentNode) rec.tr.parentNode.removeChild(rec.tr);
+      refs.delete(id);
+    }
+    if (!refs || refs.size === 0) scheduleTaskPanelRefresh();
+    return;
+  }
+
+  if (!rec) { scheduleTaskPanelRefresh(); return; }
+
+  if (typeof patch.state === 'string' && patch.state) {
+    rec.pill.textContent = TASK_STATE_TEXT[patch.state] || patch.state;
+    rec.pill.className = taskPillClass(patch.state);
+    rec.tr.dataset.state = patch.state;
+    // 已经结束的任务不该再挂着「取消」按钮
+    if (patch.state !== 'running' && rec.op.textContent) rec.op.textContent = '';
+  }
+  if (patch.progress !== undefined && patch.progress !== null && patch.progress !== '') {
+    const n = Number(patch.progress);
+    if (Number.isFinite(n)) rec.progressTd.textContent = Math.round(n) + '%';
+  }
+  if (patch.message !== undefined || patch.error !== undefined) {
+    const text = patch.message || patch.error || '';
+    rec.reasonTd.textContent = text;
+    rec.reasonTd.title = text;
+  }
+}
+
+/** 订阅主进程 task-updated（特性检测）；订阅失败不影响 1s 轮询。 */
+function startTaskPush() {
+  if (taskUnsubscribe) return;
+  if (!window.api || typeof window.api.onTaskUpdated !== 'function') return;
+  try {
+    const off = window.api.onTaskUpdated((payload) => {
+      try { applyTaskPatch(payload); } catch (e) { /* 单条推送异常不打断后续 */ }
+    });
+    if (typeof off === 'function') {
+      taskUnsubscribe = off;
+      window.addEventListener('beforeunload', stopTaskPush);
+    }
+  } catch (e) {
+    taskUnsubscribe = null;
+  }
+}
+
+/** 取消订阅（beforeunload / 页面卸载时调用）。 */
+function stopTaskPush() {
+  if (!taskUnsubscribe) return;
+  try { taskUnsubscribe(); } catch (e) {}
+  taskUnsubscribe = null;
+}
 
 function stopTaskPoll() {
   if (taskPollTimer) { clearInterval(taskPollTimer); taskPollTimer = null; }
+  if (taskPanelRefreshTimer) { clearTimeout(taskPanelRefreshTimer); taskPanelRefreshTimer = null; }
 }
 
 function closeTaskPanel() {
@@ -4784,12 +5814,16 @@ async function refreshTaskPanel() {
   if (!res || !res.ok) {
     taskPanel.title.textContent = '任务中心';
     taskPanel.body.textContent = '读取任务失败：' + ((res && res.error) || '未知错误');
+    taskPanel.rows = new Map();
     return;
   }
   const vm = res.vm || { rows: [], total: 0, running: 0 };
   taskPanel.title.textContent = res.summary || '任务中心';
   const scrollTop = taskPanel.body.scrollTop;
   taskPanel.body.textContent = '';
+  // 行级引用表：推送到达时按 id 只改对应行，不重建整表
+  const refs = new Map();
+  taskPanel.rows = refs;
 
   if (!vm.total) {
     const empty = document.createElement('div');
@@ -4813,7 +5847,7 @@ async function refreshTaskPanel() {
   thead.appendChild(hr);
   const tbody = document.createElement('tbody');
   const pending = taskPanel.pending || (taskPanel.pending = new Set());
-  // 记住焦点位置：每秒整表重建时不把键盘焦点弄丢
+  // 记住焦点位置：轮询整表重建时不把键盘焦点弄丢
   const active = document.activeElement;
   const focusedId = active && active.closest && active.closest('tr[data-id]') && active.closest('tr[data-id]').dataset.id;
   const focusedIsCancel = !!(focusedId && active.classList && active.classList.contains('btn'));
@@ -4821,6 +5855,7 @@ async function refreshTaskPanel() {
   vm.rows.forEach((row) => {
     const tr = document.createElement('tr');
     tr.dataset.id = row.id;
+    tr.dataset.state = row.state;
     tr.style.cssText = 'border-top:1px solid #eef2f7';
     tr.appendChild(taskCell(row.label, { title: row.type }));
     const st = document.createElement('td');
@@ -4830,10 +5865,12 @@ async function refreshTaskPanel() {
     pill.textContent = row.stateText;
     st.appendChild(pill);
     tr.appendChild(st);
-    tr.appendChild(taskCell(row.progress + '%', { center: true }));
+    const progressTd = taskCell(row.progress + '%', { center: true });
+    tr.appendChild(progressTd);
     tr.appendChild(taskCell(row.elapsedText, { center: true }));
     const reason = row.message || row.error || '';
-    tr.appendChild(taskCell(reason, { muted: true, title: reason }));
+    const reasonTd = taskCell(reason, { muted: true, title: reason });
+    tr.appendChild(reasonTd);
     const op = document.createElement('td');
     op.style.cssText = 'text-align:center;padding:6px 4px';
     // 只有真的拿到子进程句柄的任务才显示“取消”（提权阶段取消不了，就不显示）
@@ -4856,6 +5893,7 @@ async function refreshTaskPanel() {
     }
     tr.appendChild(op);
     tbody.appendChild(tr);
+    refs.set(String(row.id), { tr, pill, progressTd, reasonTd, op });
   });
 
   table.append(thead, tbody);
@@ -4908,11 +5946,12 @@ async function openTaskPanel() {
   document.body.append(mask);
   mask.addEventListener('click', (e) => { if (e.target === mask) closeTaskPanel(); });
 
-  const panel = { mask, title, body, pending: new Set(), busy: false };
+  const panel = { mask, title, body, pending: new Set(), busy: false, rows: new Map() };
   taskPanel = panel;
   await refreshTaskPanel();
   // 首次刷新期间用户可能已经关掉面板：确认还是同一个面板再开始轮询
   if (taskPanel !== panel) return;
   stopTaskPoll();
-  taskPollTimer = setInterval(refreshTaskPanel, 1000);
+  // 有 task-updated 推送时只做 5s 兜底轮询；没有推送时保持原来的 1s 轮询
+  taskPollTimer = setInterval(refreshTaskPanel, taskUnsubscribe ? 5000 : 1000);
 }

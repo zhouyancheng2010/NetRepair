@@ -50,10 +50,84 @@ static std::wstring ToWide(const std::string& s) {
     return w;
 }
 
+// 严格判断整段字节是否为合法 UTF-8：拒绝过长编码(overlong)、代理区(U+D800..DFFF)、> U+10FFFF
+static bool IsValidUtf8(const std::string& s) {
+    size_t i = 0, n = s.size();
+    while (i < n) {
+        unsigned char c = (unsigned char)s[i];
+        if (c < 0x80) { i++; continue; }
+
+        int len = 0;
+        unsigned int cp = 0;
+        if ((c & 0xE0) == 0xC0) { len = 2; cp = c & 0x1F; }
+        else if ((c & 0xF0) == 0xE0) { len = 3; cp = c & 0x0F; }
+        else if ((c & 0xF8) == 0xF0) { len = 4; cp = c & 0x07; }
+        else return false;                       // 0x80..0xBF 孤立续字节 / 0xF8..0xFF
+        if (i + (size_t)len > n) return false;
+
+        for (int k = 1; k < len; k++) {
+            unsigned char cc = (unsigned char)s[i + k];
+            if ((cc & 0xC0) != 0x80) return false;
+            cp = (cp << 6) | (cc & 0x3F);
+        }
+        if (len == 2 && cp < 0x80) return false;
+        if (len == 3 && cp < 0x800) return false;
+        if (len == 4 && cp < 0x10000) return false;
+        if (cp >= 0xD800 && cp <= 0xDFFF) return false;
+        if (cp > 0x10FFFF) return false;
+
+        i += (size_t)len;
+    }
+    return true;
+}
+
+// 把非法 UTF-8 字节序列替换成 U+FFFD，合法多字节原样保留；输出一定是可被 JSON 消费的 UTF-8
+static std::string SanitizeUtf8(const std::string& s) {
+    if (IsValidUtf8(s)) return s;
+    static const char kReplacement[] = "\xEF\xBF\xBD";   // U+FFFD
+    std::string o;
+    o.reserve(s.size() + 8);
+    size_t i = 0, n = s.size();
+    while (i < n) {
+        unsigned char c = (unsigned char)s[i];
+        if (c < 0x80) { o.push_back((char)c); i++; continue; }
+
+        int len = 0;
+        unsigned int cp = 0;
+        if ((c & 0xE0) == 0xC0) { len = 2; cp = c & 0x1F; }
+        else if ((c & 0xF0) == 0xE0) { len = 3; cp = c & 0x0F; }
+        else if ((c & 0xF8) == 0xF0) { len = 4; cp = c & 0x07; }
+
+        bool ok = (len != 0 && i + (size_t)len <= n);
+        if (ok) {
+            for (int k = 1; k < len; k++) {
+                unsigned char cc = (unsigned char)s[i + k];
+                if ((cc & 0xC0) != 0x80) { ok = false; break; }
+                cp = (cp << 6) | (cc & 0x3F);
+            }
+        }
+        if (ok) {
+            if ((len == 2 && cp < 0x80) || (len == 3 && cp < 0x800) ||
+                (len == 4 && cp < 0x10000) || (cp >= 0xD800 && cp <= 0xDFFF) ||
+                cp > 0x10FFFF) {
+                ok = false;
+            }
+        }
+
+        if (ok) { o.append(s, i, (size_t)len); i += (size_t)len; continue; }
+
+        // 非法：一个 U+FFFD，并吞掉紧随其后的续字节，避免连串替换
+        o += kReplacement;
+        i++;
+        while (i < n && ((unsigned char)s[i] & 0xC0) == 0x80) i++;
+    }
+    return o;
+}
+
 static std::string JsonEscape(const std::string& s) {
     std::string o;
     o.reserve(s.size() + 16);
-    for (unsigned char c : s) {
+    for (unsigned char c : SanitizeUtf8(s)) {
         switch (c) {
             case '"':  o += "\\\""; break;
             case '\\': o += "\\\\"; break;
@@ -103,7 +177,10 @@ static std::wstring ShellSafe(const std::wstring& s) {
 }
 
 // 静默执行命令并捕获输出
-static std::string RunCmd(const std::wstring& command, DWORD* exitCode = nullptr) {
+// timeoutMs: 默认 120s；传 0 或 INFINITE 表示不超时（旧行为），供确实可能长时间运行的命令显式选择。
+//   超时 -> 终止进程（含其子进程）后关闭管道与句柄，返回空串，exitCode 置为 ERROR_TIMEOUT。
+static std::string RunCmd(const std::wstring& command, DWORD* exitCode = nullptr,
+                          DWORD timeoutMs = 120000) {
     SECURITY_ATTRIBUTES sa{ sizeof(sa), nullptr, TRUE };
     HANDLE rd = nullptr, wr = nullptr;
     if (!CreatePipe(&rd, &wr, &sa, 0)) return "";
@@ -128,17 +205,71 @@ static std::string RunCmd(const std::wstring& command, DWORD* exitCode = nullptr
     std::string out;
     if (!ok) { CloseHandle(rd); return ""; }
 
-    char tmp[4096];
-    DWORD read = 0;
-    while (ReadFile(rd, tmp, sizeof(tmp) - 1, &read, nullptr) && read > 0) {
-        tmp[read] = 0;
-        out += tmp;
+    // 放进 job（尽力而为）：超时可连同 cmd.exe 的子进程一起终止，避免孤儿进程继续持有管道写端
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    if (job) {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli{};
+        jeli.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &jeli, sizeof(jeli));
+        if (!AssignProcessToJobObject(job, pi.hProcess)) { CloseHandle(job); job = nullptr; }
     }
-    WaitForSingleObject(pi.hProcess, 30000);
+
+    const bool useTimeout = (timeoutMs != 0 && timeoutMs != INFINITE);
+    const ULONGLONG start = GetTickCount64();
+    bool timedOut = false;
+    char tmp[4096];
+
+    // 读管道改为「有数据就读、没数据就看进程是否退出/超时」，否则阻塞在 ReadFile 上永远等不到超时
+    for (;;) {
+        DWORD avail = 0;
+        bool haveData = false;
+        if (PeekNamedPipe(rd, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
+            DWORD want = (avail > (DWORD)sizeof(tmp) - 1) ? (DWORD)sizeof(tmp) - 1 : avail;
+            DWORD got = 0;
+            if (ReadFile(rd, tmp, want, &got, nullptr) && got > 0) {
+                out.append(tmp, got);
+                haveData = true;
+            }
+        }
+        if (haveData) {
+            if (useTimeout && GetTickCount64() - start >= timeoutMs) { timedOut = true; break; }
+            continue;
+        }
+
+        DWORD w = WaitForSingleObject(pi.hProcess, 20);
+        if (w == WAIT_OBJECT_0) {
+            // 子进程已退出：排空管道里剩下的输出
+            for (;;) {
+                DWORD left = 0;
+                if (!PeekNamedPipe(rd, nullptr, 0, nullptr, &left, nullptr) || left == 0) break;
+                DWORD want = (left > (DWORD)sizeof(tmp) - 1) ? (DWORD)sizeof(tmp) - 1 : left;
+                DWORD got = 0;
+                if (!ReadFile(rd, tmp, want, &got, nullptr) || got == 0) break;
+                out.append(tmp, got);
+            }
+            break;
+        }
+        if (useTimeout && GetTickCount64() - start >= timeoutMs) { timedOut = true; break; }
+    }
+
+    if (timedOut) {
+        // 先杀进程（或整个 job），再关读端，避免子进程仍持有写端导致后续读取卡住
+        if (job) TerminateJobObject(job, ERROR_TIMEOUT);
+        else TerminateProcess(pi.hProcess, ERROR_TIMEOUT);
+        WaitForSingleObject(pi.hProcess, 5000);
+        CloseHandle(rd);
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+        if (job) CloseHandle(job);
+        if (exitCode) *exitCode = ERROR_TIMEOUT;
+        return "";
+    }
+
     if (exitCode) { DWORD ec = 0; GetExitCodeProcess(pi.hProcess, &ec); *exitCode = ec; }
     CloseHandle(rd);
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
+    if (job) CloseHandle(job);
     return out;
 }
 
@@ -4638,7 +4769,7 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     if (!args.empty() && args[0] == "--version") {
-        std::cout << "{\"version\":\"2.4.111\"}" << std::endl;
+        std::cout << "{\"version\":\"2.4.112\"}" << std::endl;
         WSACleanup();
         return 0;
     }

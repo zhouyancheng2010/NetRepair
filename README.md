@@ -25,6 +25,16 @@ Get-AuthenticodeSignature 'D:\Program Files\安全卫士\安全卫士.exe' | For
 
 **边界**：自签名不是全球可信，未导入证书的机器仍会提示「未知发布者 / SmartScreen」；要彻底消除提示需要 CA 签发的 OV/EV 代码签名证书（换证书只改 `-SignSubject` 与 `app/signing.json` 的指纹）。私钥不可导出，只存在于构建机。详见 [tools/signing/README.md](tools/signing/README.md)。
 
+## v2.4.112 新增 / 修复
+
+- **审计日志防篡改**：每条记录带 HMAC 链（`prev`/`sig`），新增 `audit.verify()` 可定位断链；设置页加「操作审计」查看器（完整性 + 200 条 + 过滤 + 导出）。旧记录按「签名前历史」跳过，不误报。
+- **任务中心改推送**：`task-updated` 按 id 只更新对应行，轮询降为 5 秒兜底。
+- **四个列表接入表格组件**：共享 / 会话 / 打开的文件 / 打印机，支持排序、筛选、分页，操作按钮绑定当前行。
+- **表单弹层 `openForm`**：替代新建共享、新建用户、重置密码、凭据口令共 6 处 `window.prompt`。
+- **清理根目录防护**（C++）：删除前判 junction/符号链接并套根白名单；JSON 输出做 UTF-8 清洗；`RunCmd` 超时真正杀进程。
+- **其余 14 个 PowerShell 脚本**统一 `Stop` + 逐步骤 try/catch，失败字段为 `null` 并进 `warnings`。
+- 新建用户支持「下次登录改密」；验收脚本修掉并发用例在快机器上的误报。
+
 ## v2.4.111 新增 / 修复
 
 - **凭据导出加密升级（v2）**：PBKDF2-HMAC-SHA256（20 万次）+ AES-256-CBC + HMAC-SHA256（先验 MAC 再解密）；口令强制 ≥12 位、两次确认；**不再支持无口令明文导出**。旧 v1 备份仍可导入（导入后提示重新导出）。

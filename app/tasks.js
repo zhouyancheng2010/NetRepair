@@ -8,6 +8,43 @@ const FINISHED_STATES = new Set(['done', 'failed', 'cancelled']);
 const tasks = new Map();
 let seq = 0;
 
+// 变化订阅：任务表每次 create/update/结束/取消/裁剪/清空后同步通知。
+// 回调签名 ({ id, patch })，patch 只带本次真正变化的字段（沿用任务对象原有字段名）。
+// 监听器异常一律吞掉，界面侧问题绝不能反过来打断任务执行。
+const listeners = new Set();
+
+/**
+ * 注册变化监听器。
+ * @param {(change:{id:string,patch:object})=>void} listener 监听函数
+ * @returns {() => boolean} 取消订阅函数（可直接调用）
+ */
+function onChange(listener) {
+  if (typeof listener !== 'function') return () => false;
+  listeners.add(listener);
+  return () => offChange(listener);
+}
+
+/**
+ * 取消变化监听。
+ * @param {Function} listener 之前注册的监听函数
+ * @returns {boolean} 是否确实移除了一个监听器
+ */
+function offChange(listener) {
+  return listeners.delete(listener);
+}
+
+/** 派发一次变化；每个监听器拿到独立副本，避免互相篡改。 */
+function emitChange(id, patch) {
+  if (listeners.size === 0) return;
+  for (const listener of Array.from(listeners)) {
+    try {
+      listener({ id, patch: { ...patch } });
+    } catch (e) {
+      // 订阅方自行负责容错，任务表保持可用
+    }
+  }
+}
+
 function snapshot(task) {
   return { ...task };
 }
@@ -46,6 +83,9 @@ function create(type, label) {
     cancellable: false,
   };
   tasks.set(id, task);
+  const patch = { ...task };
+  delete patch.id;
+  emitChange(id, patch);
   return snapshot(task);
 }
 
@@ -54,13 +94,19 @@ function update(id, patch) {
   const task = tasks.get(id);
   if (!task || task.state !== 'running') return null;
   if (!patch || typeof patch !== 'object') return null;
+  const changed = {};
   if (patch.progress !== undefined) {
     const value = Number(patch.progress);
     if (Number.isFinite(value)) {
       task.progress = Math.max(0, Math.min(100, Math.round(value * 100) / 100));
+      changed.progress = task.progress;
     }
   }
-  if (patch.message !== undefined) task.message = String(patch.message);
+  if (patch.message !== undefined) {
+    task.message = String(patch.message);
+    changed.message = task.message;
+  }
+  if (Object.keys(changed).length) emitChange(task.id, changed);
   return snapshot(task);
 }
 
@@ -77,8 +123,15 @@ function finish(id, options) {
   task.state = ok ? 'done' : 'failed';
   task.finishedAt = new Date().toISOString();
   task.result = ok ? (input.result === undefined ? null : input.result) : null;
-  if (ok) task.progress = 100;
-  else task.error = task.error || FAILED_TEXT;
+  const patch = { state: task.state, finishedAt: task.finishedAt, result: task.result };
+  if (ok) {
+    task.progress = 100;
+    patch.progress = 100;
+  } else {
+    task.error = task.error || FAILED_TEXT;
+    patch.error = task.error;
+  }
+  emitChange(task.id, patch);
   return snapshot(task);
 }
 
@@ -89,6 +142,12 @@ function fail(id, error) {
   task.finishedAt = new Date().toISOString();
   task.error = errorText(error);
   task.result = null;
+  emitChange(task.id, {
+    state: task.state,
+    finishedAt: task.finishedAt,
+    error: task.error,
+    result: null,
+  });
   return snapshot(task);
 }
 
@@ -98,7 +157,12 @@ function cancel(id) {
   if (!task || task.state !== 'running') return false;
   task.state = 'cancelled';
   task.finishedAt = new Date().toISOString();
-  if (!task.message) task.message = '任务已取消';
+  const patch = { state: task.state, finishedAt: task.finishedAt };
+  if (!task.message) {
+    task.message = '任务已取消';
+    patch.message = task.message;
+  }
+  emitChange(task.id, patch);
   return true;
 }
 
@@ -118,6 +182,7 @@ function setCancellable(id, on) {
   const task = tasks.get(id);
   if (!task) return null;
   task.cancellable = !!on;
+  emitChange(task.id, { cancellable: task.cancellable });
   return snapshot(task);
 }
 
@@ -131,12 +196,16 @@ function list() {
 // 清理已完成/失败/已取消的任务，返回清理数量
 function clearFinished() {
   let removed = 0;
+  const removedIds = [];
   for (const [id, task] of tasks) {
     if (FINISHED_STATES.has(task.state)) {
       tasks.delete(id);
+      removedIds.push(id);
       removed += 1;
     }
   }
+  // 删除没有“变化字段”可带，用 removed 标记告知订阅方该行已消失
+  for (const id of removedIds) emitChange(id, { removed: true });
   return removed;
 }
 
@@ -155,14 +224,19 @@ function prune(limit) {
   }
   const extra = finished.length - max;
   let removed = 0;
+  const removedIds = [];
   for (let i = 0; i < extra; i += 1) {
     tasks.delete(finished[i]);
+    removedIds.push(finished[i]);
     removed += 1;
   }
+  for (const id of removedIds) emitChange(id, { removed: true });
   return removed;
 }
 
 module.exports = {
+  onChange,
+  offChange,
   create,
   update,
   finish,

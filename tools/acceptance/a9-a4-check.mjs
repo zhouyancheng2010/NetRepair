@@ -457,7 +457,10 @@ try {
     await Promise.allSettled([p1, p2]);
     return { a, b, cancelA, aState: rowA && rowA.state, bStateDuring: rowB && rowB.state, cancelB };
   })()`, 180000);
-  const ok = !!(out && out.cancelA && out.cancelA.ok && out.aState === 'cancelled' && out.bStateDuring === 'running' && out.cancelB && out.cancelB.ok);
+  // 判定要点：A 必须被取消；B 不能受 A 影响。B 可能在这 500ms 内自然跑完（扫描很快时），
+  // 那就要求它"不是 cancelled"，而不是硬性要求仍在 running（旧写法在快机器上会误报）。
+  const bOk = out && (out.bStateDuring === 'running' ? (out.cancelB && out.cancelB.ok) : out.bStateDuring === 'done');
+  const ok = !!(out && out.cancelA && out.cancelA.ok && out.aState === 'cancelled' && out.bStateDuring !== 'cancelled' && bOk);
   record('A4-06', '并发两个任务：取消其一，另一个不受影响', ok, out);
 } catch (e) {
   record('A4-06', '并发取消隔离', false, e.message);

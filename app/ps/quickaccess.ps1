@@ -7,10 +7,14 @@
   [string]$Mirror = '',
   [string]$File = ''
 )
-$ErrorActionPreference = 'Continue'
+# 快速访问固定项：备份目录、镜像目录、计划任务、事件日志各自 try/catch。
+# 读不到的字段置 $null（未知），不再用 0/false 冒充"没有备份/未开启自动备份/无崩溃"。
+$ErrorActionPreference = 'Stop'
+$warnings = New-Object System.Collections.ArrayList
 
 function Emit($obj) {
-  $json = $obj | ConvertTo-Json -Depth 6
+  $obj.warnings = @($warnings)
+  $json = $obj | ConvertTo-Json -Depth 6 -Compress
   if ($Out) { $json | Out-File -FilePath $Out -Encoding utf8 } else { $json }
 }
 
@@ -18,96 +22,165 @@ $srcDir = Join-Path $env:APPDATA 'Microsoft\Windows\Recent\AutomaticDestinations
 $srcFile = Join-Path $srcDir 'f01b4d95cf55d32a.automaticDestinations-ms'
 $bakDir = Join-Path $env:APPDATA 'safe-center\quickaccess'
 $cfgFile = Join-Path $env:APPDATA 'safe-center\quickaccess\config.json'
+
 function Get-Mirror {
+  # 配置读不到时退回默认目录，但同时记 warning（不静默改写用户配置）
   $def = 'D:\Backup\QuickAccess'
+  if (-not (Test-Path -LiteralPath $cfgFile)) { return $def }
   try {
-    if (Test-Path $cfgFile) {
-      $c = Get-Content $cfgFile -Raw -Encoding UTF8 | ConvertFrom-Json
-      if ($c.mirror) { return [string]$c.mirror }
-    }
-  } catch {}
-  return $def
+    $c = Get-Content -LiteralPath $cfgFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($c.mirror) { return [string]$c.mirror }
+    return $def
+  } catch {
+    [void]$warnings.Add("镜像目录配置读取失败，本次暂用默认目录 $def：$($_.Exception.Message)")
+    return $def
+  }
 }
+
 $mirrorDir = Get-Mirror
 $taskName = 'SafeCenter-QuickAccessBackup'
-if (-not (Test-Path $bakDir)) { New-Item -ItemType Directory -Path $bakDir -Force | Out-Null }
+try {
+  if (-not (Test-Path -LiteralPath $bakDir)) { New-Item -ItemType Directory -Path $bakDir -Force -ErrorAction Stop | Out-Null }
+} catch {
+  [void]$warnings.Add("备份目录创建失败（备份/还原会受影响）：$($_.Exception.Message)")
+}
 
 function Get-Backups {
-  if (-not (Test-Path $bakDir)) { return @() }
-  return @(Get-ChildItem $bakDir -Filter '*.automaticDestinations-ms' -ErrorAction SilentlyContinue |
-    Sort-Object LastWriteTime -Descending |
-    Select-Object @{n='name';e={$_.Name}}, @{n='size';e={$_.Length}}, @{n='time';e={$_.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss')}})
+  # 返回备份列表；目录本身读不到返回 $null（未知 ≠ 没有备份）
+  if (-not (Test-Path -LiteralPath $bakDir)) { return ,@() }
+  try {
+    return ,@(Get-ChildItem -LiteralPath $bakDir -Filter '*.automaticDestinations-ms' -ErrorAction Stop |
+      Sort-Object LastWriteTime -Descending |
+      Select-Object @{n='name';e={$_.Name}}, @{n='size';e={$_.Length}}, @{n='time';e={$_.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss')}})
+  } catch {
+    [void]$warnings.Add("备份目录读取失败：$($_.Exception.Message)")
+    return $null
+  }
 }
 
 function Save-Backup([string]$tag) {
-  if (-not (Test-Path $srcFile)) { throw '找不到快速访问固定项文件' }
+  if (-not (Test-Path -LiteralPath $srcFile)) { throw '找不到快速访问固定项文件' }
   $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss')
   $dest = Join-Path $bakDir ("{0}-{1}.automaticDestinations-ms" -f $tag, $stamp)
-  Copy-Item $srcFile $dest -Force
-  if (Test-Path 'D:\') {
-    if (-not (Test-Path $mirrorDir)) { New-Item -ItemType Directory -Path $mirrorDir -Force | Out-Null }
-    Copy-Item $dest (Join-Path $mirrorDir (Split-Path $dest -Leaf)) -Force
-    Get-ChildItem $mirrorDir -Filter '*.automaticDestinations-ms' | Sort-Object LastWriteTime -Descending |
-      Select-Object -Skip 20 | Remove-Item -Force -ErrorAction SilentlyContinue
-    Get-ChildItem $mirrorDir -Filter '*.automaticDestinations-ms' |
+  Copy-Item -LiteralPath $srcFile -Destination $dest -Force -ErrorAction Stop
+  # 镜像目录是可选功能：失败只记 warning，不能让本地备份整体算失败
+  try {
+    if (Test-Path -LiteralPath 'D:\') {
+      if (-not (Test-Path -LiteralPath $mirrorDir)) { New-Item -ItemType Directory -Path $mirrorDir -Force -ErrorAction Stop | Out-Null }
+      Copy-Item -LiteralPath $dest -Destination (Join-Path $mirrorDir (Split-Path $dest -Leaf)) -Force -ErrorAction Stop
+      Get-ChildItem -LiteralPath $mirrorDir -Filter '*.automaticDestinations-ms' -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending | Select-Object -Skip 20 | Remove-Item -Force -ErrorAction SilentlyContinue
+      Get-ChildItem -LiteralPath $mirrorDir -Filter '*.automaticDestinations-ms' -ErrorAction SilentlyContinue |
+        Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-30) } |
+        Remove-Item -Force -ErrorAction SilentlyContinue
+    }
+  } catch {
+    [void]$warnings.Add("镜像目录备份失败（本地备份已成功）：$($_.Exception.Message)")
+  }
+  # 本地保留最近 20 份 + 30 天；清理失败不影响本次备份结果
+  try {
+    Get-ChildItem -LiteralPath $bakDir -Filter '*.automaticDestinations-ms' -ErrorAction SilentlyContinue |
+      Sort-Object LastWriteTime -Descending | Select-Object -Skip 20 | Remove-Item -Force -ErrorAction SilentlyContinue
+    Get-ChildItem -LiteralPath $bakDir -Filter '*.automaticDestinations-ms' -ErrorAction SilentlyContinue |
       Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-30) } |
       Remove-Item -Force -ErrorAction SilentlyContinue
+  } catch {
+    [void]$warnings.Add("旧备份清理失败（不影响本次备份）：$($_.Exception.Message)")
   }
-  Get-ChildItem $bakDir -Filter '*.automaticDestinations-ms' | Sort-Object LastWriteTime -Descending |
-    Select-Object -Skip 20 | Remove-Item -Force -ErrorAction SilentlyContinue
-  Get-ChildItem $bakDir -Filter '*.automaticDestinations-ms' |
-    Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-30) } |
-    Remove-Item -Force -ErrorAction SilentlyContinue
   return $dest
 }
 
-switch ($Mode) {
-  'status' {
-    $exists = Test-Path $srcFile
-    $fi = $null
-    if ($exists) { $fi = Get-Item $srcFile }
-    $crashes = 0
-    try {
-      $crashes = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddDays(-7) } -ErrorAction SilentlyContinue |
-        Where-Object { $_.ProviderName -match 'Application Error|Application Hang' -and $_.Message -match 'explorer' }).Count
-    } catch {}
-    $auto = $false
-    try { $auto = $null -ne (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) } catch {}
-    Emit @{
-      ok = $true
-      autoTask = $auto
-      exists = $exists
-      path = $srcFile
-      size = $(if ($fi) { $fi.Length } else { 0 })
-      mtime = $(if ($fi) { $fi.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss') } else { '' })
-      backups = @(Get-Backups)
-      backupCount = @(Get-Backups).Count
-      explorerCrashes = $crashes
-      mirrorDir = $mirrorDir
+# Explorer 崩溃计数：Get-WinEvent 在"没有匹配事件"时也会报错，那种情况是 0 而不是查询失败
+function Get-ExplorerCrashCount {
+  $evErr = @()
+  try {
+    $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddDays(-7) } -ErrorAction SilentlyContinue -ErrorVariable evErr |
+      Where-Object { $_.ProviderName -match 'Application Error|Application Hang' -and $_.Message -match 'explorer' })
+  } catch {
+    [void]$warnings.Add("Explorer 崩溃事件查询失败：$($_.Exception.Message)")
+    return $null
+  }
+  if (@($evErr).Count -eq 0) { return $ev.Count }
+  $first = @($evErr)[0]
+  $text = ([string]$first.FullyQualifiedErrorId) + ' ' + [string]$first.Exception.Message
+  if ($text -match 'NoMatchingEventsFound|No events were found|没有找到|未找到') { return 0 }
+  [void]$warnings.Add("Explorer 崩溃事件查询失败：$($first.Exception.Message)")
+  return $null
+}
+
+# 计划任务是否已创建：任务不存在是正常情况（=未开启），查询本身失败才是未知
+function Test-AutoTask {
+  $taskErr = @()
+  try {
+    $hit = @(Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue -ErrorVariable taskErr)
+  } catch {
+    [void]$warnings.Add("自动备份计划任务查询失败：$($_.Exception.Message)")
+    return $null
+  }
+  if ($hit.Count -gt 0) { return $true }
+  if (@($taskErr).Count -eq 0) { return $false }
+  $first = @($taskErr)[0]
+  if (([string]$first.FullyQualifiedErrorId) -match 'NotFound') { return $false }
+  [void]$warnings.Add("自动备份计划任务查询失败：$($first.Exception.Message)")
+  return $null
+}
+
+try {
+  switch ($Mode) {
+    'status' {
+      $exists = $null
+      try { $exists = Test-Path -LiteralPath $srcFile -ErrorAction Stop } catch { $exists = $null }
+      $fi = $null
+      if ($exists) {
+        try {
+          $fi = Get-Item -LiteralPath $srcFile -ErrorAction Stop
+        } catch {
+          [void]$warnings.Add("快速访问固定项文件信息读取失败：$($_.Exception.Message)")
+          $fi = $null
+        }
+      }
+      $crashes = Get-ExplorerCrashCount
+      $auto = Test-AutoTask
+      $backups = Get-Backups
+      Emit @{
+        ok = $true
+        autoTask = $auto
+        exists = $exists
+        path = $srcFile
+        size = $(if ($fi) { $fi.Length } else { $null })
+        mtime = $(if ($fi) { $fi.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss') } else { '' })
+        backups = $backups
+        backupCount = $(if ($null -ne $backups) { @($backups).Count } else { $null })
+        explorerCrashes = $crashes
+        mirrorDir = $mirrorDir
+      }
     }
-  }
 
-  'backup' {
-    $dest = Save-Backup 'manual'
-    Emit @{ ok = $true; file = $dest; backups = @(Get-Backups) }
-  }
+    'backup' {
+      $dest = Save-Backup 'manual'
+      Emit @{ ok = $true; file = $dest; backups = (Get-Backups) }
+    }
 
-  'restore' {
-    if (-not $Name) { throw '缺少备份文件名' }
-    $file = Join-Path $bakDir $Name
-    if (-not (Test-Path $file)) { throw '备份文件不存在' }
-    $safety = Save-Backup 'pre-restore'
-    Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
-    Start-Sleep -Milliseconds 900
-    Copy-Item $file $srcFile -Force
-    Start-Process explorer.exe
-    Emit @{ ok = $true; restored = $Name; safety = $safety }
-  }
+    'restore' {
+      if (-not $Name) { throw '缺少备份文件名' }
+      $file = Join-Path $bakDir $Name
+      if (-not (Test-Path -LiteralPath $file)) { throw '备份文件不存在' }
+      $safety = Save-Backup 'pre-restore'
+      try {
+        Stop-Process -Name explorer -Force -ErrorAction Stop
+      } catch {
+        [void]$warnings.Add("结束 explorer 失败（文件可能仍被占用）：$($_.Exception.Message)")
+      }
+      Start-Sleep -Milliseconds 900
+      Copy-Item -LiteralPath $file -Destination $srcFile -Force -ErrorAction Stop
+      try { Start-Process explorer.exe -ErrorAction Stop | Out-Null } catch { [void]$warnings.Add("重启 explorer 失败，请手动启动：$($_.Exception.Message)") }
+      Emit @{ ok = $true; restored = $Name; safety = $safety }
+    }
 
-  'autotask' {
-    $wrapper = Join-Path $bakDir 'auto-backup.ps1'
-    if ($Enable) {
-      $content = @'
+    'autotask' {
+      $wrapper = Join-Path $bakDir 'auto-backup.ps1'
+      if ($Enable) {
+        $content = @'
 $src = Join-Path $env:APPDATA 'Microsoft\Windows\Recent\AutomaticDestinations\f01b4d95cf55d32a.automaticDestinations-ms'
 $bak = Join-Path $env:APPDATA 'safe-center\quickaccess'
 if (-not (Test-Path $bak)) { New-Item -ItemType Directory -Path $bak -Force | Out-Null }
@@ -134,35 +207,57 @@ if (Test-Path $src) {
   }
 }
 '@
-      $content | Out-File -FilePath $wrapper -Encoding utf8
-      $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -File "' + $wrapper + '"')
-      $trigger = New-ScheduledTaskTrigger -Daily -At '10:00'
-      Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Description '安全卫士：每天备份快速访问固定项' -Force | Out-Null
-      Emit @{ ok = $true; enabled = $true; task = $taskName; wrapper = $wrapper }
-    } else {
-      Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
-      Emit @{ ok = $true; enabled = $false }
+        $content | Out-File -FilePath $wrapper -Encoding utf8
+        $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -File "' + $wrapper + '"')
+        $trigger = New-ScheduledTaskTrigger -Daily -At '10:00'
+        Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Description '安全卫士：每天备份快速访问固定项' -Force | Out-Null
+        Emit @{ ok = $true; enabled = $true; task = $taskName; wrapper = $wrapper }
+      } else {
+        $unErr = @()
+        Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue -ErrorVariable unErr
+        if (@($unErr).Count -gt 0) {
+          $first = @($unErr)[0]
+          # 任务本来就不存在 = 已经处于"未开启"状态，不算失败
+          if (([string]$first.FullyQualifiedErrorId) -notmatch 'NotFound') {
+            [void]$warnings.Add("删除计划任务失败：$($first.Exception.Message)")
+          }
+        }
+        Emit @{ ok = $true; enabled = $false }
+      }
     }
-  }
 
-  'setmirror' {
-    if (-not $Mirror) { throw '缺少路径' }
-    $obj = @{ mirror = $Mirror }
-    ($obj | ConvertTo-Json) | Out-File -FilePath $cfgFile -Encoding utf8
-    Emit @{ ok = $true; mirror = $Mirror }
-  }
+    'setmirror' {
+      if (-not $Mirror) { throw '缺少路径' }
+      $obj = @{ mirror = $Mirror }
+      ($obj | ConvertTo-Json) | Out-File -FilePath $cfgFile -Encoding utf8
+      Emit @{ ok = $true; mirror = $Mirror }
+    }
 
-  'restorefile' {
-    if (-not $File -or -not (Test-Path -LiteralPath $File)) { throw '备份文件不存在' }
-    $safety = Save-Backup 'pre-import'
-    Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
-    Start-Sleep -Milliseconds 900
-    Copy-Item -LiteralPath $File $srcFile -Force
-    Start-Process explorer.exe
-    Emit @{ ok = $true; imported = $File; safety = $safety }
-  }
+    'restorefile' {
+      if (-not $File -or -not (Test-Path -LiteralPath $File)) { throw '备份文件不存在' }
+      $safety = Save-Backup 'pre-import'
+      try {
+        Stop-Process -Name explorer -Force -ErrorAction Stop
+      } catch {
+        [void]$warnings.Add("结束 explorer 失败（文件可能仍被占用）：$($_.Exception.Message)")
+      }
+      Start-Sleep -Milliseconds 900
+      Copy-Item -LiteralPath $File -Destination $srcFile -Force -ErrorAction Stop
+      try { Start-Process explorer.exe -ErrorAction Stop | Out-Null } catch { [void]$warnings.Add("重启 explorer 失败，请手动启动：$($_.Exception.Message)") }
+      Emit @{ ok = $true; imported = $File; safety = $safety }
+    }
 
-  'list' {
-    Emit @{ ok = $true; backups = @(Get-Backups); dir = $bakDir }
+    'list' {
+      Emit @{ ok = $true; backups = (Get-Backups); dir = $bakDir }
+    }
+
+    default { throw "未知模式 $Mode" }
   }
+} catch {
+  $errObj = [ordered]@{ ok = $false; error = $_.Exception.Message; warnings = @($warnings) }
+  try {
+    if ($Out) { $errObj | ConvertTo-Json -Depth 6 -Compress | Out-File -FilePath $Out -Encoding utf8 }
+    else { $errObj | ConvertTo-Json -Depth 6 -Compress }
+  } catch { }
+  exit 0
 }

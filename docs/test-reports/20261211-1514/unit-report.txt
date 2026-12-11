@@ -1,0 +1,40 @@
+﻿✔ 失败任务链路：fail 写入错误码，视图模型显示「失败」+ 说明（A4-05） (0.7599ms)
+✔ cancellable：默认不可取消，setCancellable 之后才对界面开放（取消按钮只给能杀进程的任务） (0.2598ms)
+✔ create：返回运行中任务，字段齐全且 id 唯一递增 (3.5403ms)
+✔ create：类型为空时抛中文 TypeError (0.4681ms)
+✔ update：仅运行中任务可更新，进度限 0~100，未知 id 返回 null (1.4031ms)
+✔ finish：成功与失败两种结局，完成后不可再更新 (0.547ms)
+✔ fail：写入中文错误信息，空错误用默认文案 (0.4274ms)
+✔ cancel / isCancelled：标记取消，重复取消与未知 id 返回 false (0.4719ms)
+✔ list：按创建时间倒序，返回快照不影响内部状态 (0.3877ms)
+✔ clearFinished：只清理终态任务并返回数量 (0.2768ms)
+✔ psSingleQuote：单引号翻倍，路径无法逃逸 (1.0331ms)
+✔ verifyAuthenticode：命令里用 LiteralPath + 单引号转义，解析 Status|Thumbprint (21.3975ms)
+✔ verifyAuthenticode：没有签名时返回 NOSIG (14.7006ms)
+✔ verifyAuthenticode：输出异常时返回 UNKNOWN 而不是抛错 (14.8591ms)
+✔ verifyAuthenticode：空路径直接拒绝 (0.9013ms)
+✔ signatureTrusted：Valid + 指纹匹配才算可信 (0.2493ms)
+✔ signatureTrusted：策略未固定指纹时只要求 Valid (0.1496ms)
+✔ loadPolicy：读取 signing.json；缺失/损坏退回默认 (6.662ms)
+✔ 仓库里的 app/signing.json 与证书指纹一致 (0.5591ms)
+✔ sha256Buffer：已知内容 "abc" 与空内容 (5.4172ms)
+✔ sha256File：小写 hex，且与 crypto 结果一致 (8.325ms)
+✔ sha256File：文件不存在时抛中文错误 (0.9673ms)
+✔ verifyFile：校验成功，expected 大小写不敏感 (2.5639ms)
+✔ verifyFile：校验失败时返回 ok:false 与两端实际值 (1.5668ms)
+✔ verifyFile：expected 非法（非 64 位 hex）抛中文错误 (1.2628ms)
+✔ verifyFile：文件不存在时抛中文错误 (0.4141ms)
+✔ pickShaAsset：命中包含目标版本的 .sha256 附件 (0.247ms)
+✔ pickShaAsset：未命中时返回 null (0.2234ms)
+✔ parseShaFile：支持 "<hash>  <filename>" 格式（统一转小写） (0.3809ms)
+✔ parseShaFile：支持纯 hash 格式 (0.1774ms)
+✔ parseShaFile：内容非法时返回 null (0.0928ms)
+ℹ tests 310
+ℹ suites 0
+ℹ pass 310
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 43748.8932
+
