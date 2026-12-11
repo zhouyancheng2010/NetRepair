@@ -198,7 +198,8 @@ function Publish-ReleaseAsset {
 
   try {
     $body = @{ name = $AssetName } | ConvertTo-Json
-    Invoke-RestMethod -Uri ("https://api.github.com/repos/{0}/releases/assets/{1}" -f $repo, $resp.id) -Headers $apiHeaders -Method Patch -Body $body -ContentType 'application/json' -TimeoutSec 60 | Out-Null
+    $bodyBytes = [System.Text.Encoding]::UTF8.GetBytes($body)
+    Invoke-RestMethod -Uri ("https://api.github.com/repos/{0}/releases/assets/{1}" -f $repo, $resp.id) -Headers $apiHeaders -Method Patch -Body $bodyBytes -ContentType 'application/json; charset=utf-8' -TimeoutSec 60 | Out-Null
     Write-Host ("  已改名为正式附件：{0}" -f $AssetName)
   } catch {
     Write-Host ("  警告：改名失败（临时附件仍在）：{0}" -f $_.Exception.Message) -ForegroundColor Yellow
@@ -291,11 +292,22 @@ try {
   $existing = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/tags/$tag" -Headers $apiHeaders -Method Get
 } catch {}
 if (-not $existing) {
-  $payload = @{ tag_name = $tag; name = "安全卫士 $Version"; body = $body; draft = $false; prerelease = $false } | ConvertTo-Json
-  $existing = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases" -Headers $apiHeaders -Method Post -Body $payload -ContentType 'application/json'
+  # 注意：PowerShell 5.1 的 Invoke-RestMethod 会把字符串按 ANSI 编码发送，中文会变成 "????"。
+  # 必须自己转成 UTF-8 字节数组，并显式声明 charset。
+  $payloadText = @{ tag_name = $tag; name = "安全卫士 $Version"; body = $body; draft = $false; prerelease = $false } | ConvertTo-Json -Depth 5
+  $payloadBytes = [System.Text.Encoding]::UTF8.GetBytes($payloadText)
+  $existing = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases" -Headers $apiHeaders -Method Post -Body $payloadBytes -ContentType 'application/json; charset=utf-8'
   Write-Host "已创建 Release: $($existing.html_url)"
 } else {
   Write-Host "复用已有 Release: $($existing.html_url)"
+  # 复用旧 Release 时正文可能还是上一版/乱码：按当前 CHANGELOG 重写一次
+  try {
+    $patchBytes = [System.Text.Encoding]::UTF8.GetBytes((@{ body = $body } | ConvertTo-Json -Depth 3))
+    $existing = Invoke-RestMethod -Uri ("https://api.github.com/repos/{0}/releases/{1}" -f $repo, $existing.id) -Headers $apiHeaders -Method Patch -Body $patchBytes -ContentType 'application/json; charset=utf-8' -TimeoutSec 60
+    Write-Host '  正文已按 CHANGELOG 刷新'
+  } catch {
+    Write-Host ("  警告：刷新正文失败：{0}" -f $_.Exception.Message) -ForegroundColor Yellow
+  }
 }
 $releaseId = [string]$existing.id
 
