@@ -560,12 +560,9 @@ function cleanSummaryText(items, unknownTip) {
 
 function renderClean() {
   const items = visibleCleanItems();
-  const total = items.reduce((s, i) => s + (i.bytes || 0), 0);
+  renderCleanTotals();   // 顶部"可释放空间"统一口径：排除事件日志等清空不释放磁盘的项
   const unknownCount = items.filter(i => i.unknown).length;
-  $('cleanTotalSize').textContent = fmtSize(total);
-  $('cleanMeta').textContent = items.length
-    ? cleanSummaryText(items, unknownCount ? `其中 ${unknownCount} 项按实际释放计算` : '')
-    : '未发现可清理的项目，磁盘很干净';
+  void unknownCount;
 
   const list = $('cleanList');
   list.innerHTML = '';
@@ -864,7 +861,20 @@ async function doClean() {
       await loadClean();
     } else {
       const freed = res.freedBytes || 0;
-      toast(`清理完成，释放 ${fmtSize(freed)}`, 'ok');
+      const diskFreed = Number(res.diskFreedBytes);
+      // 文件大小之和 ≠ 磁盘可用空间变化：临时文件常被进程占用（句柄关闭后才回收），
+      // 同期别的程序也可能在写盘。两个数字都告诉用户，避免"清理了但 C 盘没变"的误解。
+      if (Number.isFinite(diskFreed) && freed > 0 && diskFreed === 0) {
+        toast(`文件已清理 ${fmtSize(freed)}，但 C 盘可用空间暂时没有增加：`
+          + '这些文件可能仍被运行中的程序占用（退出后才会释放），或同期有其它程序写入 C 盘', 'err');
+      } else if (Number.isFinite(diskFreed) && diskFreed > 0 && freed > diskFreed + 300 * 1024 * 1024) {
+        toast(`清理完成：文件 ${fmtSize(freed)}，C 盘可用 +${fmtSize(diskFreed)}。`
+          + '差额通常是被占用的临时文件（相关程序退出后自动释放），或其它程序同期写入了 C 盘', 'ok');
+      } else if (Number.isFinite(diskFreed) && diskFreed > 0) {
+        toast(`清理完成：文件 ${fmtSize(freed)} · C 盘可用 +${fmtSize(diskFreed)}`, 'ok');
+      } else {
+        toast(`清理完成，释放 ${fmtSize(freed)}`, 'ok');
+      }
       await loadClean();
     }
   } catch (e) {

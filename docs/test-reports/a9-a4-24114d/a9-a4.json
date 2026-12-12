@@ -1,0 +1,291 @@
+{
+  "ok": true,
+  "passed": 18,
+  "total": 18,
+  "results": [
+    {
+      "id": "A9-00",
+      "name": "进入系统页时进程按内存倒序（默认排序生效）",
+      "ok": true,
+      "detail": {
+        "state": {
+          "sortKey": "memKB",
+          "sortDir": "desc",
+          "query": "",
+          "page": 1,
+          "pageSize": 20,
+          "total": 316,
+          "matched": 316,
+          "pages": 16,
+          "selected": 0
+        },
+        "aria": "descending",
+        "first3": [
+          "494 MB",
+          "400 MB",
+          "395 MB"
+        ],
+        "sortedDesc": true
+      }
+    },
+    {
+      "id": "A9-01",
+      "name": "名称表头：升序 → 降序 → 恢复原序（含 aria-sort）",
+      "ok": true,
+      "detail": {
+        "checks": {
+          "ascAria": true,
+          "descAria": true,
+          "noneAria": true,
+          "ascOrder": true,
+          "descOrder": true,
+          "noneOrder": true,
+          "noneStateCleared": true
+        },
+        "rows": 20
+      }
+    },
+    {
+      "id": "A9-00b",
+      "name": "进入服务列表时按状态升序（运行中在前）",
+      "ok": true,
+      "detail": {
+        "state": {
+          "sortKey": "state",
+          "sortDir": "asc",
+          "query": "",
+          "page": 1,
+          "pageSize": 20,
+          "total": 741,
+          "matched": 741,
+          "pages": 38,
+          "selected": 0
+        },
+        "firstStates": [
+          "运行中",
+          "运行中",
+          "运行中"
+        ]
+      }
+    },
+    {
+      "id": "A9-02",
+      "name": "筛选框输入 Win：仅剩命中项，计数同步",
+      "ok": true,
+      "detail": {
+        "before": "共 741 条",
+        "after": "共 99 条",
+        "rows": 20
+      }
+    },
+    {
+      "id": "A9-06",
+      "name": "Tab 聚焦表头 + Enter 排序，aria-sort 更新",
+      "ok": true,
+      "detail": {
+        "keyboard": {
+          "active": true,
+          "aria": "ascending"
+        },
+        "rows": 20,
+        "order": [
+          "安全中心",
+          "更新 Orchestrator 服务",
+          "家长控制"
+        ],
+        "ascending": true
+      }
+    },
+    {
+      "id": "A9-07",
+      "name": "数据为空显示「暂无数据」，分页隐藏",
+      "ok": true,
+      "detail": {
+        "empty": "暂无数据",
+        "pagerHidden": true,
+        "rows": 0
+      }
+    },
+    {
+      "id": "A9-03",
+      "name": "切到第 2 页 → 切走再回来，页码保留（已记忆）",
+      "ok": true,
+      "detail": {
+        "pageBefore": "第 2/38 页",
+        "pageAfter": "第 2/38 页"
+      }
+    },
+    {
+      "id": "A9-03b",
+      "name": "切换「进程 / 服务」Tab 后页码保留（只清搜索词）",
+      "ok": true,
+      "detail": {
+        "procPageBefore": "第 2/16 页",
+        "procPageAfter": "第 2/16 页"
+      }
+    },
+    {
+      "id": "A9-04",
+      "name": "排序后点「结束」命中的是当前行 PID",
+      "ok": true,
+      "detail": {
+        "row": {
+          "pid": "836",
+          "name": "Clash Party.exe"
+        },
+        "confirm": "结束进程「Clash Party.exe」（PID 836）？\n\n未保存的数据会丢失；系统关键进程会被后端拒绝。"
+      }
+    },
+    {
+      "id": "A9-05",
+      "name": "勾选 3 项 → 排序/翻页后仍是这 3 个路径",
+      "ok": true,
+      "detail": {
+        "picked": [
+          "C:\\fake\\alpha.bin",
+          "C:\\fake\\bravo.bin",
+          "C:\\fake\\echo.bin"
+        ],
+        "afterPicked": [
+          "C:\\fake\\alpha.bin",
+          "C:\\fake\\bravo.bin",
+          "C:\\fake\\echo.bin"
+        ],
+        "pickedRows": 3,
+        "footer": "已选 3 项 · 1.1 GB"
+      }
+    },
+    {
+      "id": "A9-05b",
+      "name": "筛选态下取消全选 → 清空全部选择（不残留隐藏项）",
+      "ok": true,
+      "detail": {
+        "allFive": {
+          "picked": [
+            "C:\\fake\\alpha.bin",
+            "C:\\fake\\bravo.bin",
+            "C:\\fake\\charlie.bin",
+            "C:\\fake\\delta.bin",
+            "C:\\fake\\echo.bin"
+          ],
+          "footer": "已选 5 项 · 1.3 GB",
+          "chk": true
+        },
+        "visibleAfterFilter": 1,
+        "afterUncheck": {
+          "picked": [],
+          "footer": "已选 0 项 · 0 B",
+          "chk": false,
+          "ind": false
+        }
+      }
+    },
+    {
+      "id": "A4-01",
+      "name": "网络检测出现在任务面板并最终「已完成」",
+      "ok": true,
+      "detail": {
+        "during": {
+          "label": "网络检测",
+          "state": "进行中",
+          "progress": "0%"
+        },
+        "afterProgress": "100%"
+      }
+    },
+    {
+      "id": "A4-02",
+      "name": "垃圾扫描进度百分比变化并收敛到 100",
+      "ok": true,
+      "detail": {
+        "samples": [
+          94.74,
+          94.74,
+          94.74,
+          94.74,
+          97.37,
+          97.37,
+          97.37,
+          100
+        ],
+        "last": {
+          "state": "done",
+          "progress": 100
+        }
+      }
+    },
+    {
+      "id": "A4-03",
+      "name": "取消运行中任务：状态「已取消」且子进程结束",
+      "ok": true,
+      "detail": {
+        "id": "task-1797048983528-6",
+        "cancel": {
+          "ok": true,
+          "error": ""
+        },
+        "resError": "TASK_CANCELLED",
+        "state": "cancelled",
+        "stateText": "已取消"
+      }
+    },
+    {
+      "id": "A4-04",
+      "name": "连续任务按开始时间倒序、无重复",
+      "ok": true,
+      "detail": {
+        "count": 9,
+        "unique": true,
+        "sortedDesc": true,
+        "labels": [
+          "网络检测",
+          "网络检测",
+          "网络检测",
+          "大文件扫描（C:，>300MB）"
+        ]
+      }
+    },
+    {
+      "id": "A4-06",
+      "name": "并发两个任务：取消其一，另一个不受影响",
+      "ok": true,
+      "detail": {
+        "a": "task-1797049000713-11",
+        "b": "task-1797048995895-10",
+        "cancelA": {
+          "ok": true,
+          "error": ""
+        },
+        "aState": "cancelled",
+        "bStateDuring": "running",
+        "cancelB": {
+          "ok": true,
+          "error": ""
+        }
+      }
+    },
+    {
+      "id": "A9-P1",
+      "name": "页面切换 ≤1s（系统 / 清理 / 大文件）",
+      "ok": true,
+      "detail": {
+        "sys": 5,
+        "clean": 0,
+        "big": 0
+      }
+    },
+    {
+      "id": "A9-RB",
+      "name": "?legacy-table=1 完全退回旧渲染（组件不挂载）",
+      "ok": true,
+      "detail": {
+        "legacyFlag": true,
+        "widgetMounted": false,
+        "rows": 338,
+        "pager": 0,
+        "oldResizeGrips": 6
+      }
+    }
+  ],
+  "exceptions": []
+}

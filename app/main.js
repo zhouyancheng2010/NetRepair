@@ -149,7 +149,9 @@ function auditClean(ids, result) {
       detail = result.actions.map(a => `${a.name}(${a.bytes}B)`).join(', ');
     }
     const line = `[${new Date().toISOString()}] 清理 ${Array.isArray(ids) ? ids.join(',') : ids}`
-      + ` 释放 ${(result && result.freedBytes) || 0} 字节 | ${detail}\r\n`;
+      + ` 文件释放 ${(result && result.freedBytes) || 0} 字节`
+      + ` | C盘可用变化 ${(result && result.diskFreedBytes) || 0} 字节`
+      + ` | ${detail}\r\n`;
     fs.appendFileSync(path.join(dir, 'clean-audit.log'), line, 'utf8');
   } catch (e) {}
 }

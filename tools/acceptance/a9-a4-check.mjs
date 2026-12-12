@@ -437,13 +437,15 @@ try {
 /* ---------------- A4-06 并发任务：取消其一不影响另一个 ---------------- */
 try {
   const out = await ev(`(async () => {
-    const p1 = window.api.cleanScan();
-    const p2 = window.api.cleanScan();
+    // 用大文件扫描（整盘 >300MB，实测 1~2 分钟）而不是垃圾扫描：后者 2~3 秒就跑完，
+    // 等测试读到"两个 running"再去取消时早已结束，属于测试自身不稳。
+    const p1 = window.api.bigFiles({ minMB: 300, drive: 'C:' });
+    const p2 = window.api.bigFiles({ minMB: 300, drive: 'C:' });
     let ids = [];
-    for (let i = 0; i < 60 && ids.length < 2; i += 1) {
+    for (let i = 0; i < 120 && ids.length < 2; i += 1) {
       await new Promise(r => setTimeout(r, 250));
       const r = await window.api.tasksList();
-      ids = (r.vm.rows || []).filter(x => x.type === 'clean-scan' && x.state === 'running').map(x => x.id);
+      ids = (r.vm.rows || []).filter(x => x.type === 'bigfiles' && x.state === 'running').map(x => x.id);
     }
     if (ids.length < 2) return { error: '没等到两个并发任务', ids };
     const a = ids[0];
@@ -456,7 +458,7 @@ try {
     const cancelB = await window.api.taskCancel(b);
     await Promise.allSettled([p1, p2]);
     return { a, b, cancelA, aState: rowA && rowA.state, bStateDuring: rowB && rowB.state, cancelB };
-  })()`, 180000);
+  })()`, 240000);
   // 判定要点：A 必须被取消；B 不能受 A 影响。B 可能在这 500ms 内自然跑完（扫描很快时），
   // 那就要求它"不是 cancelled"，而不是硬性要求仍在 running（旧写法在快机器上会误报）。
   const bOk = out && (out.bStateDuring === 'running' ? (out.cancelB && out.cancelB.ok) : out.bStateDuring === 'done');

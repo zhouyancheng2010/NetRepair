@@ -1620,6 +1620,9 @@ static std::string CleanRunJson(const std::vector<std::string>& ids) {
     std::ostringstream acts;
     bool first = true;
     bool anyOk = false;
+    // 磁盘可用空间的实际变化：文件大小之和 ≠ 真正释放（临时文件可能被进程占用，
+    // 要等句柄关闭才回收；同期别的程序也可能在写盘）。两个数字都报，用户才不会觉得"假清理"。
+    unsigned long long diskBefore = FreeBytesC();
 
     for (auto& it : items) {
         bool wanted = false;
@@ -1640,10 +1643,16 @@ static std::string CleanRunJson(const std::vector<std::string>& ids) {
              << ",\"message\":\"" << JsonEscape(msg) << "\"}";
     }
 
+    unsigned long long diskAfter = FreeBytesC();
+    unsigned long long diskFreed = (diskAfter > diskBefore) ? (diskAfter - diskBefore) : 0;
+
     std::ostringstream o;
     o << "{\"elevated\":" << (IsElevated() ? "true" : "false")
       << ",\"ok\":" << (anyOk ? "true" : "false")
       << ",\"freedBytes\":" << freedTotal
+      << ",\"diskFreeBefore\":" << diskBefore
+      << ",\"diskFreeAfter\":" << diskAfter
+      << ",\"diskFreedBytes\":" << diskFreed
       << ",\"actions\":[" << acts.str() << "]}";
     return o.str();
 }
@@ -4809,7 +4818,7 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     if (!args.empty() && args[0] == "--version") {
-        std::cout << "{\"version\":\"2.4.113\"}" << std::endl;
+        std::cout << "{\"version\":\"2.4.114\"}" << std::endl;
         WSACleanup();
         return 0;
     }
