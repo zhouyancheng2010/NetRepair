@@ -1459,11 +1459,39 @@ static bool CleanOne(CleanItem& it, std::string& msg) {
     it.lastFreed = 0;
 
     if (it.recycleBin) {
-        HRESULT hr = SHEmptyRecycleBinW(nullptr, nullptr,
-            SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND);
-        if (SUCCEEDED(hr)) { msg = "回收站已清空"; return true; }
-        msg = "清空回收站失败";
-        return false;
+        // 逐盘清空：一次 SHEmptyRecycleBinW(nullptr) 会把所有盘的回收站串行清掉，
+        // 9GB 时要跑几分钟且没有子进度（界面看起来卡死）。这里按盘推进并上报进度。
+        unsigned long long before = 0, after = 0;
+        int done = 0, failed = 0;
+        for (wchar_t d = L'C'; d <= L'Z'; d++) {
+            std::wstring root = std::wstring(1, d) + L":\\";
+            std::wstring bin = root + L"$Recycle.Bin";
+            if (GetFileAttributesW(bin.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+
+            g_curLabel = std::string("回收站 · 正在清空 ") + static_cast<char>(d) + ":";
+            std::cout << "PROGRESS|" << g_done << "|" << g_total << "|" << g_curLabel << std::endl;
+            std::cout.flush();
+
+            unsigned long long b1 = 0, b2 = 0;
+            int c1 = 0, c2 = 0;
+            WalkSize(bin, {}, b1, c1);
+            HRESULT hr = SHEmptyRecycleBinW(nullptr, root.c_str(),
+                SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND);
+            WalkSize(bin, {}, b2, c2);
+            before += b1;
+            after += b2;
+            if (SUCCEEDED(hr)) done++;
+            else failed++;
+        }
+        freed = (before > after) ? (before - after) : 0;
+        it.lastFreed = freed;
+        if (failed == 0) {
+            msg = "回收站已清空（释放约 " + std::to_string(freed / 1048576) + " MB）";
+            return true;
+        }
+        msg = "回收站部分清空：" + std::to_string(done) + " 个盘成功，" + std::to_string(failed) +
+              " 个盘失败（可能有程序占用），已释放约 " + std::to_string(freed / 1048576) + " MB";
+        return done > 0;
     }
 
     if (it.hibernation) {
@@ -1480,10 +1508,19 @@ static bool CleanOne(CleanItem& it, std::string& msg) {
     if (!it.action.empty()) {
         unsigned long long before = FreeBytesC();
         if (it.action == "eventlogs") {
+            // 事件日志是预分配的 .evtx，清空内容基本不缩小文件；要如实报告释放量，
+            // 不能拿 C 盘可用空间差当结果（那样永远显示 0，用户以为"没清掉"）。
+            std::wstring logs = L"C:\\Windows\\System32\\winevt\\Logs";
+            unsigned long long b1 = 0, b2 = 0;
+            int c1 = 0, c2 = 0;
+            WalkSize(logs, {}, b1, c1);
             RunCmd(L"wevtutil clear-log Application >nul 2>&1");
             RunCmd(L"wevtutil clear-log System >nul 2>&1");
             RunCmd(L"wevtutil clear-log Setup >nul 2>&1");
-            msg = "事件日志已清空";
+            WalkSize(logs, {}, b2, c2);
+            it.lastFreed = (b1 > b2) ? (b1 - b2) : 0;
+            msg = "事件日志已清空；日志文件为预分配，磁盘实际释放约 " +
+                  std::to_string(it.lastFreed / 1048576) + " MB（Security 日志需在事件查看器里清理）";
         } else if (it.action == "drivers") {
             DriverPlan plan = PlanDrivers();
             if (plan.oldInfs.empty()) { msg = "没有可删除的旧驱动"; return true; }
@@ -1521,8 +1558,11 @@ static bool CleanOne(CleanItem& it, std::string& msg) {
             RunCmd(L"vssadmin delete shadows /for=C: /all /quiet", &ec);
             msg = "系统还原点已删除";
         }
-        unsigned long long after = FreeBytesC();
-        it.lastFreed = (after > before) ? (after - before) : 0;
+        if (it.action != "eventlogs") {
+            // eventlogs 已经用日志目录体积差算过 lastFreed，不能被可用空间差覆盖
+            unsigned long long after = FreeBytesC();
+            it.lastFreed = (after > before) ? (after - before) : 0;
+        }
         return true;
     }
 
@@ -4769,7 +4809,7 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     if (!args.empty() && args[0] == "--version") {
-        std::cout << "{\"version\":\"2.4.112\"}" << std::endl;
+        std::cout << "{\"version\":\"2.4.113\"}" << std::endl;
         WSACleanup();
         return 0;
     }

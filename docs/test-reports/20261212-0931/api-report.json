@@ -1,0 +1,41 @@
+﻿{
+    "cases":  [
+                  {
+                      "ok":  true,
+                      "script":  "users",
+                      "error":  "",
+                      "ms":  3471
+                  },
+                  {
+                      "ok":  true,
+                      "script":  "startup",
+                      "error":  "",
+                      "ms":  5657
+                  },
+                  {
+                      "ok":  true,
+                      "script":  "printer",
+                      "error":  "",
+                      "ms":  4422
+                  },
+                  {
+                      "ok":  true,
+                      "script":  "smb-status",
+                      "error":  "",
+                      "ms":  13301
+                  },
+                  {
+                      "ok":  true,
+                      "script":  "power",
+                      "error":  "",
+                      "ms":  12214
+                  },
+                  {
+                      "ok":  true,
+                      "script":  "quickaccess",
+                      "error":  "",
+                      "ms":  5504
+                  }
+              ],
+    "ok":  true
+}

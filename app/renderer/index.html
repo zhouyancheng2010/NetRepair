@@ -144,7 +144,7 @@
       </nav>
 
       <div class="rail-foot">
-        <span class="pill subtle" id="verPill">v2.4.112</span>
+        <span class="pill subtle" id="verPill">v2.4.113</span>
       </div>
     </aside>
 
@@ -817,7 +817,9 @@
                 <div class="set-info">
                   <div class="set-name">开机自动启动</div>
                   <div class="set-desc">登录 Windows 后自动运行本工具（静默启动，不弹窗）</div>
+                  <div class="set-desc" id="autostartState" style="margin-top:4px"></div>
                 </div>
+                <button class="btn ghost small" id="btnAutostartFix" style="display:none;margin-right:8px">修复启动项</button>
                 <label class="switch">
                   <input type="checkbox" id="setAutostart" />
                   <span class="slider"></span>
@@ -837,7 +839,7 @@
                   <div class="set-name">运维工具</div>
                   <div class="set-desc">导出诊断包、导出审计日志、从本地安装包升级（内网可用）</div>
                 </div>
-                <div style="display:flex;gap:8px;align-items:center">
+                <div class="set-ops">
                   <button class="btn ghost small" id="btnDiagExport">导出诊断包</button>
                   <button class="btn ghost small" id="btnAuditExport">导出审计</button>
                   <button class="btn small" id="btnOfflineUpdate">离线升级</button>
@@ -855,7 +857,7 @@
                   <div class="set-name">软件更新</div>
                   <div class="set-desc">当前 <b id="updCur">-</b> · 最新 <b id="updLatest">-</b> <span id="updState"></span></div>
                 </div>
-                <div style="display:flex;gap:8px;align-items:center">
+                <div class="set-ops">
                   <label class="hint" style="display:inline-flex;align-items:center;gap:4px;margin-right:4px"><input type="checkbox" id="setUpdateAuto" />启动时自动检查</label>
                   <button class="btn ghost small" id="btnUpdCheck">检查更新</button>
                   <button class="btn small" id="btnUpdInstall" disabled>下载并安装</button>
@@ -981,7 +983,7 @@
             <div class="set-group">
               <div class="set-group-title">关于</div>
               <div class="about-grid">
-                <div class="about-item"><span>版本</span><b id="aboutVer">2.4.112</b></div>
+                <div class="about-item"><span>版本</span><b id="aboutVer">2.4.113</b></div>
                 <div class="about-item"><span>构建时间</span><b id="aboutBuild">—</b></div>
                 <div class="about-item"><span>核心</span><b>Native C++ (Win32)</b></div>
                 <div class="about-item"><span>后端</span><b id="aboutCore">检测中…</b></div>

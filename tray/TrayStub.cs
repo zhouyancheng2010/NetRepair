@@ -20,7 +20,9 @@ internal static class TrayStub
 
             string dir = AppDomain.CurrentDomain.BaseDirectory;
             string exe = Path.Combine(dir, "安全卫士.exe");
-            _logFile = Path.Combine(dir, "tray-watch.log");
+            string logDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "safe-center");
+            try { Directory.CreateDirectory(logDir); } catch { logDir = dir; }
+            _logFile = Path.Combine(logDir, "tray.log");
 
             var menu = new ContextMenuStrip();
             menu.Items.Add("打开主界面", null, delegate { Launch(exe); });
@@ -34,6 +36,8 @@ internal static class TrayStub
             _icon.ContextMenuStrip = menu;
             _icon.Visible = true;
             _icon.DoubleClick += delegate { Launch(exe); };
+            try { _icon.BalloonTipTitle = "安全卫士已启动"; _icon.BalloonTipText = "已在后台运行，双击托盘图标打开"; _icon.ShowBalloonTip(4000); } catch { }
+            Log("start (boot/autostart)");
 
             // 主程序运行时隐藏本托盘（避免双图标）；主程序退出后托盘一起退出
             var watch = new Thread(delegate ()

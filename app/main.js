@@ -605,7 +605,69 @@ function syncAutostart() {
     writeAutostart(false);
   }
 }
-/* ---------------- 拖动窗口（渲染层发起，主进程跟随光标） ---------------- */
+
+/**
+ * 自启状态自检：给设置页一个能看懂的结论，而不是只有一个开关。
+ * 返回 { enabled, target, targetExists, approved, trayRunning, hint }
+ *   approved: enabled / disabled（被任务管理器"启动"页关掉）/ unknown
+ */
+function autostartState() {
+  const target = autostartTarget();
+  const state = {
+    enabled: false,
+    target,
+    targetExists: false,
+    approved: 'unknown',
+    trayRunning: false,
+    hint: '',
+  };
+  try { state.targetExists = fs.existsSync(target); } catch (e) {}
+
+  const q = spawnSync('reg', ['query', AUTOSTART_RUN, '/v', AUTOSTART_NAME], { windowsHide: true, encoding: 'utf8' });
+  state.enabled = q.status === 0;
+
+  // Windows 的"启动应用"开关存在 StartupApproved 里：首字节 2/6 表示被禁用
+  const approvedKey = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run';
+  const a = spawnSync('reg', ['query', approvedKey, '/v', AUTOSTART_NAME], { windowsHide: true, encoding: 'utf8' });
+  if (a.status === 0) {
+    const m = /REG_BINARY\s+([0-9A-Fa-f]{2})/.exec(String(a.stdout));
+    if (m) {
+      const first = parseInt(m[1], 16);
+      state.approved = (first === 2 || first === 6) ? 'disabled' : 'enabled';
+    }
+  } else {
+    state.approved = 'enabled'; // 没有这个值表示从未被禁用
+  }
+
+  try {
+    const out = spawnSync('tasklist', ['/FI', 'IMAGENAME eq 安全卫士托盘.exe'], { windowsHide: true, encoding: 'utf8' });
+    state.trayRunning = /安全卫士托盘\.exe/i.test(String(out.stdout || ''));
+  } catch (e) {}
+
+  if (!state.enabled) state.hint = '启动项未写入';
+  else if (!state.targetExists) state.hint = '启动项指向的程序不存在';
+  else if (state.approved === 'disabled') state.hint = '被 Windows 的「启动应用」开关禁用了';
+  else state.hint = '';
+  return state;
+}
+
+ipcMain.handle('autostartStatus', async () => autostartState());
+
+ipcMain.handle('autostartRepair', async () => {
+  // 1) 重写 Run 值；2) 清掉 StartupApproved 里的"已禁用"标记；3) 立刻拉起托盘
+  writeAutostart(true);
+  spawnSync('reg', ['delete', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run',
+    '/v', AUTOSTART_NAME, '/f'], { windowsHide: true });
+  const target = autostartTarget();
+  try {
+    if (fs.existsSync(target)) {
+      const p = spawn(target, [], { detached: true, stdio: 'ignore', windowsHide: true });
+      p.unref();
+    }
+  } catch (e) {}
+  logLine('INFO', 'autostart repair -> ' + target);
+  return autostartState();
+});
 let dragTimer = null;
 let dragOrigin = null;
 
@@ -2664,7 +2726,10 @@ ipcMain.handle('clean', async (event, ids) => {
   };
   // 手动建任务：需要先判断“未提权 → NEED_ADMIN → 提权重跑”，不能在中途就把任务判失败
   const taskId = taskStart({ type: 'clean', label: '垃圾清理' });
-  let res = await callStreaming(['--clean', list], onProgress, taskId ? { id: taskId } : null);
+  // 清理可能包含回收站 / 大目录 / DISM：默认 180s 会把大回收站直接掐断（返回 BACKEND_TIMEOUT，
+  // 结果里没有 actions、freed=0，用户以为"清理过了"却什么都没删）。这里给到 30 分钟。
+  let res = await callStreaming(['--clean', list], onProgress,
+    Object.assign({ timeoutMs: 1800000 }, taskId ? { id: taskId } : {}));
   if (res && res.cancelled) { taskSettle(taskId, { ok: false }); return res; }
   if (res && (res.elevated === false || res.error === 'NEED_ADMIN')) {
     // 提权阶段：UAC 拉起的进程不在本进程树里，杀不掉，明确标记为不可取消
@@ -2822,6 +2887,18 @@ app.on('before-quit', () => { isQuitting = true; });
 // 单实例：重复启动时唤出已有窗口
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
+  // 单实例锁没拿到：正常情况是已有实例在跑（双击图标只会激活旧窗口）。
+  // 但如果上一个实例被强杀（任务管理器/安装升级），Windows 里可能残留一个"僵尸"进程
+  // 一直握着锁，表现为"双击没反应 / 开机自启没生效"。这里至少留下证据，便于排查。
+  try {
+    const pids = [];
+    const out = require('child_process').execFileSync('tasklist', ['/FI', 'IMAGENAME eq 安全卫士.exe', '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true });
+    for (const line of String(out).split(/\r?\n/)) {
+      const m = /^"[^"]*","(\d+)"/.exec(line.trim());
+      if (m) pids.push(m[1]);
+    }
+    logLine('WARN', 'second instance: lock held by pid ' + (pids.join(',') || 'unknown') + '，可能残留未退出');
+  } catch (e) { /* 忽略 */ }
   app.quit();
 } else {
   app.on('second-instance', (event, argv) => showWindow(parseViewArg(argv)));

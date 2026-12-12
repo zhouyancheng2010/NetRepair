@@ -42,8 +42,8 @@ const HINTS = {
   },
   'eventlogs': {
     level: 'careful',
-    consequence: '系统事件日志被清空后，之后排查蓝屏/故障和审计将没有历史记录；正在写入的日志会被跳过。',
-    suggestion: '只占用空间且不排查问题时再清理；建议先导出需要的日志。',
+    consequence: '会清空 Application / System / Setup 日志（Security 需在事件查看器里单独清理），之后排查蓝屏/故障将没有历史记录。注意：.evtx 是预分配文件，清空内容通常不会明显释放磁盘空间。',
+    suggestion: '只占用空间且不排查问题时再清理；想真正腾空间请用「组件存储清理」或系统磁盘清理。',
   },
   'prefetch': {
     consequence: '程序首次启动会稍慢，随后自动重建。',

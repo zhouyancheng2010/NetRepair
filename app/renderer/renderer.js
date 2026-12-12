@@ -701,11 +701,20 @@ async function maybeAutoEstimate() {
 
 function renderCleanTotals() {
   const items = visibleCleanItems();
-  const total = items.reduce((s, i) => s + (i.bytes || 0), 0);
+  // 事件日志是预分配的 .evtx：清空内容基本不释放磁盘，不能算进"可释放空间"，
+  // 否则用户会看到"13 GB 可释放"，清完再扫还是 13 GB。
+  const NOT_RECLAIMABLE = ['eventlogs'];
+  const reclaim = items.filter(i => NOT_RECLAIMABLE.indexOf(i.id) < 0);
+  const held = items.filter(i => NOT_RECLAIMABLE.indexOf(i.id) >= 0);
+  const total = reclaim.reduce((s, i) => s + (i.bytes || 0), 0);
+  const heldBytes = held.reduce((s, i) => s + (i.bytes || 0), 0);
   const unknownCount = items.filter(i => i.unknown).length;
   $('cleanTotalSize').textContent = fmtSize(total);
+  const parts = [];
+  if (unknownCount) parts.push(`其中 ${unknownCount} 项待估算`);
+  if (heldBytes > 0) parts.push(`另有 ${fmtSize(heldBytes)} 为事件日志（清空不释放磁盘）`);
   $('cleanMeta').textContent = items.length
-    ? cleanSummaryText(items, unknownCount ? `其中 ${unknownCount} 项待估算` : '')
+    ? cleanSummaryText(items, parts.join(' · '))
     : '未发现可清理的项目，磁盘很干净';
   updateCleanFooter();
 }
@@ -846,7 +855,13 @@ async function doClean() {
     if (res && res.cancelled) {
       toast('已取消清理', 'err');
     } else if (res.error) {
-      toast(explainError(res), 'err');
+      // 超时/部分失败时也要刷新：已完成的项其实已经生效，旧数字会让人以为"没清掉"
+      if (res.error === 'BACKEND_TIMEOUT') {
+        toast('清理超时（超过 30 分钟）：已完成的项已生效，请重新扫描确认剩余项', 'err');
+      } else {
+        toast(explainError(res), 'err');
+      }
+      await loadClean();
     } else {
       const freed = res.freedBytes || 0;
       toast(`清理完成，释放 ${fmtSize(freed)}`, 'ok');
@@ -864,10 +879,41 @@ async function doClean() {
 }
 
 /* ---------------- 设置 ---------------- */
+/**
+ * 开机自启自检：把「有没有写进启动项 / 程序还在不在 / 是否被系统禁用 / 托盘是否在跑」
+ * 用人话显示出来。以前只有一个开关，用户根本没法判断为什么没生效。
+ */
+async function loadAutostartState() {
+  const el = $('autostartState');
+  const fix = $('btnAutostartFix');
+  if (!el) return;
+  if (!window.api || typeof window.api.autostartStatus !== 'function') {
+    el.textContent = '';
+    if (fix) fix.style.display = 'none';
+    return;
+  }
+  try {
+    const s = await window.api.autostartStatus();
+    const parts = [];
+    parts.push(s.enabled ? '启动项已写入' : '启动项未写入');
+    if (!s.targetExists) parts.push('程序路径不存在');
+    if (s.approved === 'disabled') parts.push('被系统「启动应用」开关禁用');
+    parts.push(s.trayRunning ? '托盘正在运行' : '托盘未运行（下次登录生效）');
+    el.textContent = parts.join(' · ');
+    el.style.color = s.hint ? '#b26a00' : 'var(--text-faint)';
+    if (fix) fix.style.display = s.hint ? '' : 'none';
+    if (fix && s.hint) fix.title = s.hint;
+  } catch (e) {
+    el.textContent = '';
+    if (fix) fix.style.display = 'none';
+  }
+}
+
 function renderSettings() {
   $('setAutoScan').checked = !!state.settings.autoScan;
   $('setShowAdvanced').checked = !!state.settings.showAdvanced;
   $('setConfirmClean').checked = !!state.settings.confirmClean;
+  loadAutostartState();
   $('setCloseToTray').checked = state.settings.closeToTray !== false;
 }
 
@@ -1384,11 +1430,24 @@ function bindEvents() {
     try {
       await window.api.setAutostart(e.target.checked);
       toast(e.target.checked ? '已开启开机自动启动' : '已关闭开机自动启动', 'ok');
+      loadAutostartState();
     } catch (err) {
       toast('设置失败：' + err.message, 'err');
       e.target.checked = !e.target.checked;
     }
   });
+  // 启动项自检显示"被系统禁用/路径不存在"时，一键修复（重写 Run 值 + 清 StartupApproved 标记 + 拉起托盘）
+  if ($('btnAutostartFix')) {
+    $('btnAutostartFix').addEventListener('click', async () => {
+      try {
+        const r = await window.api.autostartRepair();
+        toast(r && r.hint ? ('修复后仍有问题：' + r.hint) : '启动项已修复，下次登录生效（托盘已尝试启动）', r && r.hint ? 'err' : 'ok');
+        loadAutostartState();
+      } catch (err) {
+        toast('修复失败：' + err.message, 'err');
+      }
+    });
+  }
   $('setAutoScan').addEventListener('change', (e) => saveSetting('autoScan', e.target.checked));
   $('setShowAdvanced').addEventListener('change', (e) => {
     saveSetting('showAdvanced', e.target.checked).then(() => renderClean());

@@ -486,11 +486,21 @@ body.busy .ring-fg { opacity: .35; }
 .set-row {
   display: flex; align-items: center; justify-content: space-between;
   gap: 24px; padding: 13px 0; border-top: 1px solid #f2f6fb;
+  /* 按钮多的行（运维工具）以前会把左侧标题挤成一字一行，这里允许整体换行 */
+  flex-wrap: wrap;
 }
 .set-row:first-of-type { border-top: none; }
 
-.set-name { font-size: 13.5px; font-weight: 600; color: #1b2c42; }
+/* 文案块：占满剩余宽度但有下限，按钮行放不下时整行折到下一行 */
+.set-info { flex: 1 1 260px; min-width: 0; }
+.set-name { font-size: 13.5px; font-weight: 600; color: #1b2c42; white-space: nowrap; }
 .set-desc { font-size: 11px; color: var(--text-faint); margin-top: 3px; line-height: 1.5; }
+
+/* 一行多个按钮：允许换行、右对齐，最多占满整行 */
+.set-ops {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  justify-content: flex-end; flex: 0 1 auto; max-width: 100%;
+}
 
 .switch { position: relative; width: 44px; height: 25px; flex-shrink: 0; }
 .switch input { display: none; }
@@ -858,7 +868,10 @@ body.col-resizing * { cursor: col-resize !important; }
 .sys-thead.sess,  .sys-row.sess  { grid-template-columns: 150px 150px 130px 70px 80px 110px; }
 .sys-thead.file,  .sys-row.file  { grid-template-columns: minmax(200px,1fr) 150px 140px 110px; }
 .sys-thead.diag,  .sys-row.diag  { grid-template-columns: 190px 90px minmax(200px,1fr); }
-.sys-thead.user,  .sys-row.user  { grid-template-columns: 130px 100px minmax(120px,0.9fr) 80px minmax(140px,1fr) 130px 170px; }
+/* 用户表：列宽必须把 6 个列间距算进去，否则最后一列会被挤到容器外（按钮被裁） */
+.sys-thead.user,  .sys-row.user  { grid-template-columns: 120px 90px minmax(90px,0.9fr) 70px minmax(90px,1fr) 110px minmax(150px,180px); }
+/* 操作列按钮多，允许在单元格内换行，避免按钮被右边缘裁掉 */
+.sys-row .cell.act { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
 .sys-thead.grp,   .sys-row.grp   { grid-template-columns: 150px minmax(200px,1fr) minmax(150px,1fr); }
 .sys-thead.cred,  .sys-row.cred  { grid-template-columns: minmax(180px,1.4fr) 160px 70px 70px 130px 110px; }
 .sys-row.share, .sys-row.sess, .sys-row.file, .sys-row.diag, .sys-row.user, .sys-row.grp, .sys-row.cred { height: auto; min-height: 40px; padding-top: 6px; padding-bottom: 6px; }
