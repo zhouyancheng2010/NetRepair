@@ -33,12 +33,18 @@ try {
 '@
 $content | Out-File -FilePath $script -Encoding utf8
 
+# 用 wscript.exe 启动：wscript 是 GUI 子系统程序，调度 5 分钟一次的 powershell.exe 时
+# 不会闪一个黑色控制台窗口（powershell -WindowStyle Hidden 仍会先创建窗口再隐藏）。
+$vbs = Join-Path $base 'netguard.vbs'
+$vbsContent = 'CreateObject("WScript.Shell").Run "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File ""' + $script + '""", 0, False'
+$vbsContent | Out-File -FilePath $vbs -Encoding ascii
+
 # 收紧 ACL：SYSTEM + Administrators 完全控制，去掉继承（其它账户无访问）
 try {
   icacls $base /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
 } catch { }
 
-$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $script + '"')
+$action = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument ('//B //Nologo "' + $vbs + '"')
 $t1 = New-ScheduledTaskTrigger -AtLogOn
 $t2 = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)
 try {

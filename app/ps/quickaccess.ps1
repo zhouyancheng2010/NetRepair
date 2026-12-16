@@ -208,7 +208,11 @@ if (Test-Path $src) {
 }
 '@
         $content | Out-File -FilePath $wrapper -Encoding utf8
-        $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -File "' + $wrapper + '"')
+        # 用 wscript 启动，避免每天 10:00 弹出一个黑色控制台窗口
+        $vbs = Join-Path $bakDir 'auto-backup.vbs'
+        $vbsContent = 'CreateObject("WScript.Shell").Run "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File ""' + $wrapper + '""", 0, False'
+        $vbsContent | Out-File -FilePath $vbs -Encoding ascii
+        $action = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument ('//B //Nologo "' + $vbs + '"')
         $trigger = New-ScheduledTaskTrigger -Daily -At '10:00'
         Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Description '安全卫士：每天备份快速访问固定项' -Force | Out-Null
         Emit @{ ok = $true; enabled = $true; task = $taskName; wrapper = $wrapper }
@@ -222,6 +226,9 @@ if (Test-Path $src) {
             [void]$warnings.Add("删除计划任务失败：$($first.Exception.Message)")
           }
         }
+        # 关掉定时备份时把脚本也删掉，别在用户目录留可执行的残留
+        Remove-Item -LiteralPath (Join-Path $bakDir 'auto-backup.vbs') -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath (Join-Path $bakDir 'auto-backup.ps1') -Force -ErrorAction SilentlyContinue
         Emit @{ ok = $true; enabled = $false }
       }
     }

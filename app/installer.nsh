@@ -1,4 +1,4 @@
-; 安全卫士 - NSIS 自定义安装脚本
+﻿; 安全卫士 - NSIS 自定义安装脚本
 ; 安装时写入右键菜单与 App Paths，卸载时清理
 
 !macro customInit
@@ -60,4 +60,14 @@
   DeleteRegKey HKCU "Software\Classes\Directory\shell\SafeCenter"
   DeleteRegKey HKCU "Software\Classes\Drive\shell\SafeCenter"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\App Paths\安全卫士.exe"
+
+  ; ---- 卸载清理：以前只删了右键菜单，计划任务/自启/脚本目录会留下来 ----
+  ; 留下的 SafeCenter-NetGuard 每 5 分钟用 powershell 跑一次，卸载后仍会周期性弹出黑色窗口。
+  nsExec::Exec 'schtasks /Delete /TN "SafeCenter-NetGuard" /F'
+  nsExec::Exec 'schtasks /Delete /TN "SafeCenter-QuickAccessBackup" /F'
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "安全卫士"
+  ; NSIS 没有 $PROGRAMDATA 变量，用 cmd 展开环境变量删除
+  nsExec::Exec 'cmd /c rmdir /s /q "%ProgramData%\safe-center"'
+  Delete "$APPDATA\safe-center\quickaccess\auto-backup.vbs"
+  Delete "$APPDATA\safe-center\quickaccess\auto-backup.ps1"
 !macroend

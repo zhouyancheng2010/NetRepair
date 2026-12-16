@@ -8,6 +8,28 @@
 
 ---
 
+## [2.4.115] - 2026-12-16
+
+### 修复
+
+- **卸载后仍周期性弹出黑色终端窗口**（用户反馈）：
+  - 根因：卸载只删了右键菜单，**两个计划任务没有删**——
+    `SafeCenter-NetGuard` 每次登录 + **每 5 分钟**用 `powershell.exe` 跑一次看护脚本，
+    `SafeCenter-QuickAccessBackup` 每天 10:00 跑一次备份脚本；
+    两者都是控制台程序，会闪一下黑窗。另外 `HKCU\...\Run\安全卫士` 自启项、
+    `C:\ProgramData\safe-center` 下的脚本/包装器也残留。
+  - 卸载器（`installer.nsh`）现在会：删除两个计划任务、删除自启 Run 项、
+    删除 `ProgramData\safe-center`、删除快速访问自动备份脚本（保留用户的备份文件）。
+- **计划任务不再闪控制台窗口**：两个任务改用 `wscript.exe` 启动隐藏的 PowerShell
+  （`powershell -WindowStyle Hidden` 仍会先创建控制台窗口再隐藏，`wscript` 是 GUI 子系统，全程无窗口）。
+- 快速访问自动备份关闭时会一并删除 `auto-backup.ps1` / `auto-backup.vbs`，不留下可执行残留。
+
+### 说明
+
+- 如果你已经卸载了旧版本，需要手动清理一次（新版本的卸载器才带这些清理动作）：
+  `schtasks /Delete /TN "SafeCenter-NetGuard" /F`、`schtasks /Delete /TN "SafeCenter-QuickAccessBackup" /F`，
+  删掉 `HKCU\...\Run\安全卫士`，再删除 `C:\ProgramData\safe-center` 与残留的安装目录。
+
 ## [2.4.114] - 2026-12-12
 
 ### 修复

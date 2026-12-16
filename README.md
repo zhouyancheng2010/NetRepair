@@ -10,6 +10,15 @@ Windows 网络修复 / 垃圾清理 / 网络管理 / 蓝屏修复 / 进程与服
 - **代码签名**：`tools\signing\`（自签名证书 + `install-cert.ps1` 建立信任，详见 [签名说明](tools/signing/README.md)）
 - **自动化验收**：`node --test`（单元）+ `node tools\acceptance\a9-a4-check.mjs <端口> <输出目录>`（真机 UI）+ `test\acceptance\run-all.ps1 -Version x.y.z`（L1–L6）
 
+## v2.4.115 新增 / 修复
+
+- **卸载清理**：卸载器现在会删除 `SafeCenter-NetGuard` / `SafeCenter-QuickAccessBackup` 两个计划任务、自启 Run 项、`ProgramData\safe-center` 与快速访问自动备份脚本（修掉"卸载后仍周期性闪黑窗"）。
+- **计划任务不再闪控制台**：改用 `wscript.exe` 运行隐藏 PowerShell（`powershell -WindowStyle Hidden` 仍会短暂创建控制台窗口）。
+
+## v2.4.114 新增 / 修复
+
+- **清理结果如实报告**：同时显示"文件释放量"与"C 盘可用空间实际变化"；差额大时提示被占用/其它程序写盘；没有增加时用警告色。清理页"可释放空间"排除事件日志（`.evtx` 预分配）。
+
 ## v2.4.113 新增 / 修复
 
 - **清理不再"假完成"**：清理超时 180s→30 分钟；超时后自动重扫并提示"已完成的项已生效"；回收站逐盘清空 + 子进度 + 真实释放量；事件日志不再计入"可释放空间"（`.evtx` 预分配，清空不释放磁盘）。
