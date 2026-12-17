@@ -5,7 +5,8 @@
   [string]$Out = '',
   [switch]$Enable,
   [string]$Mirror = '',
-  [string]$File = ''
+  [string]$File = '',
+  [string]$AppPath = ''
 )
 # 快速访问固定项：备份目录、镜像目录、计划任务、事件日志各自 try/catch。
 # 读不到的字段置 $null（未知），不再用 0/false 冒充"没有备份/未开启自动备份/无崩溃"。
@@ -183,6 +184,7 @@ try {
         $content = @'
 $src = Join-Path $env:APPDATA 'Microsoft\Windows\Recent\AutomaticDestinations\f01b4d95cf55d32a.automaticDestinations-ms'
 $bak = Join-Path $env:APPDATA 'safe-center\quickaccess'
+#__GUARD__
 if (-not (Test-Path $bak)) { New-Item -ItemType Directory -Path $bak -Force | Out-Null }
 if (Test-Path $src) {
   $dest = Join-Path $bak ('auto-' + (Get-Date).ToString('yyyyMMdd-HHmmss') + '.automaticDestinations-ms')
@@ -207,6 +209,17 @@ if (Test-Path $src) {
   }
 }
 '@
+        if ($AppPath) {
+          $apEsc = $AppPath.Replace("'", "''")
+          $qguard = "if (-not (Test-Path -LiteralPath '" + $apEsc + "')) {`r`n" +
+            "  Unregister-ScheduledTask -TaskName 'SafeCenter-QuickAccessBackup' -Confirm:`$false -ErrorAction SilentlyContinue`r`n" +
+            "  Remove-Item -LiteralPath (Join-Path `$env:APPDATA 'safe-center\quickaccess\auto-backup.vbs') -Force -ErrorAction SilentlyContinue`r`n" +
+            "  Remove-Item -LiteralPath (Join-Path `$env:APPDATA 'safe-center\quickaccess\auto-backup.ps1') -Force -ErrorAction SilentlyContinue`r`n" +
+            "  exit 0`r`n}`r`n"
+          $content = $content.Replace('#__GUARD__', $qguard)
+        } else {
+          $content = $content.Replace('#__GUARD__', '')
+        }
         $content | Out-File -FilePath $wrapper -Encoding utf8
         # 用 wscript 启动，避免每天 10:00 弹出一个黑色控制台窗口
         $vbs = Join-Path $bakDir 'auto-backup.vbs'

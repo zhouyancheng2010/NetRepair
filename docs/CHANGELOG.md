@@ -8,6 +8,26 @@
 
 ---
 
+## [2.4.116] - 2026-12-17
+
+### 修复
+
+- **MSI 卸载后仍有残留**（用户反馈）：MSI（WiX 目标）不会执行 NSIS 的 `customUnInstall`，
+  所以 `SafeCenter-NetGuard` 计划任务、`ProgramData\safe-center` 脚本、自启项都可能留下来。
+  现在改为**脚本自清理**：
+  - 安装时把宿主 exe 路径写到 `C:\ProgramData\safe-center\app.path`（或烘焙进脚本）；
+  - `netguard.ps1` / 快速访问 `auto-backup.ps1` 每次运行时先检查宿主 exe 是否还存在，
+    不存在就注销自己的计划任务、删除自启 Run 项和自己的脚本/目录；
+  - 因此无论用 MSI、NSIS 还是手动删除目录，最迟 5 分钟后（网卡看护任务周期）自动清干净。
+
+### 说明
+
+- **MSI 不支持选择安装目录**：electron-builder 的 MSI 目标没有"选择安装目录"界面
+  （配置项只有 `oneClick/perMachine/...`，没有 `allowToChangeInstallationDirectory`），
+  默认按用户安装到 `%LOCALAPPDATA%\Programs\safe-center`；需要装在别的盘请用 **Setup.exe（NSIS）**，
+  它带"选择安装目录"。MSI 适合静默/域部署（`msiexec /i ... /qn`）。
+- MSI 卸载前请先退出安全卫士（MSI 不会像 NSIS 那样先杀进程），否则可能留下 `resources\app.asar`。
+
 ## [2.4.115] - 2026-12-16
 
 ### 修复

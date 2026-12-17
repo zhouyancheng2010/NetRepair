@@ -2402,7 +2402,7 @@ ipcMain.handle('qaSetMirror', async (event, req) => {
 
 ipcMain.handle('qaAutoTask', async (event, req) => {
   const enable = !!(req || {}).enable;
-  const args = enable ? ['-Mode', 'autotask', '-Enable'] : ['-Mode', 'autotask'];
+  const args = enable ? ['-Mode', 'autotask', '-Enable', '-AppPath', process.execPath] : ['-Mode', 'autotask'];
   const res = await runPSJson('quickaccess.ps1', args, false);
   try {
     const flag = path.join(qaDir(), 'autotask.on');
@@ -2924,7 +2924,7 @@ app.whenReady().then(() => {
   setTimeout(() => { autoCheckUpdate(); }, 6000);
   // 网卡看护：安装计划任务（5 分钟一次），并立即自检一次
   setTimeout(async () => {
-    try { await runPSJson('netguard-install.ps1', [], false); } catch (e) {}
+    try { await runPSJson('netguard-install.ps1', ['-AppPath', process.execPath], false); } catch (e) {}
     try { await runPSJson('netguard.ps1', [], false); } catch (e) {}
   }, 4000);
   setTimeout(() => { try { syncAutostart(); } catch (e) { logLine('ERROR', 'syncAutostart: ' + e.message); } }, 2500);

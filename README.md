@@ -10,6 +10,11 @@ Windows 网络修复 / 垃圾清理 / 网络管理 / 蓝屏修复 / 进程与服
 - **代码签名**：`tools\signing\`（自签名证书 + `install-cert.ps1` 建立信任，详见 [签名说明](tools/signing/README.md)）
 - **自动化验收**：`node --test`（单元）+ `node tools\acceptance\a9-a4-check.mjs <端口> <输出目录>`（真机 UI）+ `test\acceptance\run-all.ps1 -Version x.y.z`（L1–L6）
 
+## v2.4.116 新增 / 修复
+
+- **MSI 卸载残留自清理**：`netguard.ps1` / 快速访问备份脚本在宿主 exe 不存在时自我卸载（任务、自启、脚本、目录），弥补 MSI 不执行 NSIS 卸载清理的问题。
+- **MSI 不能选安装目录**（electron-builder 限制）：MSI 固定安装到 `%LOCALAPPDATA%\Programs\safe-center`；需要选目录请用 Setup.exe（NSIS）。
+
 ## v2.4.115 新增 / 修复
 
 - **卸载清理**：卸载器现在会删除 `SafeCenter-NetGuard` / `SafeCenter-QuickAccessBackup` 两个计划任务、自启 Run 项、`ProgramData\safe-center` 与快速访问自动备份脚本（修掉"卸载后仍周期性闪黑窗"）。
