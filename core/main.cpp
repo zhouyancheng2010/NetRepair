@@ -4818,7 +4818,7 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     if (!args.empty() && args[0] == "--version") {
-        std::cout << "{\"version\":\"2.4.116\"}" << std::endl;
+        std::cout << "{\"version\":\"2.4.117\"}" << std::endl;
         WSACleanup();
         return 0;
     }

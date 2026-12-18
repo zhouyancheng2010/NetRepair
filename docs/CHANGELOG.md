@@ -8,6 +8,23 @@
 
 ---
 
+## [2.4.117] - 2026-12-18
+
+### 新增
+
+- **MSI 安装包支持自定义安装目录**（用户反馈）：
+  - `msi.oneClick = false` 启用交互式安装向导（Welcome → 安装范围 → **选择安装目录** → 安装）；
+  - `msi.perMachine = true`，默认装到 `C:\Program Files\safe-center`（仍可在向导中改）；
+  - 补充 `msi.additionalLightArgs: ["-cultures:zh-cn"]`，否则 WixUI 本地化会把数据库码页锁到 1252，
+    中文文件名/产品名直接编译失败（LGHT0311）；
+  - 静默部署仍可指定目录：`msiexec /i 安全卫士-2.4.117-安装包.msi /qn APPLICATIONFOLDER="D:\xxx"`。
+
+### 验证
+
+- 新 MSI 的 Dialog 表包含 `InstallDirDlg` / `InstallScopeDlg`；向导截图见 `docs/test-reports/`；
+- 静默安装到 `D:\TestSafeCenter-117` 成功（默认位置未被写入）；不带参数时默认装到 `C:\Program Files\safe-center`；
+- `msiexec /x ... /qn` 卸载后安装目录已删除。
+
 ## [2.4.116] - 2026-12-17
 
 ### 修复

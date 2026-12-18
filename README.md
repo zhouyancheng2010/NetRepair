@@ -10,6 +10,10 @@ Windows 网络修复 / 垃圾清理 / 网络管理 / 蓝屏修复 / 进程与服
 - **代码签名**：`tools\signing\`（自签名证书 + `install-cert.ps1` 建立信任，详见 [签名说明](tools/signing/README.md)）
 - **自动化验收**：`node --test`（单元）+ `node tools\acceptance\a9-a4-check.mjs <端口> <输出目录>`（真机 UI）+ `test\acceptance\run-all.ps1 -Version x.y.z`（L1–L6）
 
+## v2.4.117 新增 / 修复
+
+- **MSI 安装包支持自定义安装目录**：启用交互式安装向导（可选择安装目录），默认装到 `C:\Program Files\safe-center`；静默部署可用 `msiexec /i ... /qn APPLICATIONFOLDER="D:\xxx"`。修复中文界面下的 WiX 码页问题（`-cultures:zh-cn`）。
+
 ## v2.4.116 新增 / 修复
 
 - **MSI 卸载残留自清理**：`netguard.ps1` / 快速访问备份脚本在宿主 exe 不存在时自我卸载（任务、自启、脚本、目录），弥补 MSI 不执行 NSIS 卸载清理的问题。
